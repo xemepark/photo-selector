@@ -1348,9 +1348,12 @@ export class Editor {
 
   /** 下方縮圖列：目前這張即時顯示調整後的樣子（用算色階分布時讀回的小圖） */
   private stripCanvas: HTMLCanvasElement | null = null;
+  /** 貼圖目前是哪一張照片（切換照片時新照片還沒載入，畫面還是上一張） */
+  private texId = -1;
   private updateStripThumb(px: Uint8Array, w: number, h: number) {
     const cell = this.q("#ed-strip").querySelector<HTMLElement>(`.ed-thumb[data-pos="${this.pos}"] img`) as HTMLImageElement | null;
-    if (!cell || this.bypass) return;
+    // 上一張的畫面不能畫到這一張的縮圖上；修補還沒套用時也先不要畫
+    if (!cell || this.bypass || this.texId !== this.item?.id || this.healPending) return;
     this.paintThumb(cell, px, w, h);
   }
 
@@ -1521,6 +1524,7 @@ export class Editor {
         const g2 = cv.getContext("2d", { willReadFrequently: true })!;
         g2.drawImage(bmp, 0, 0);
         this.baseOrig = g2.getImageData(0, 0, bmp.width, bmp.height);
+        this.texId = this.item.id;
         this.baseKey = "";
         this.baseHealed = null;
         this.healedKey = "";
@@ -3411,6 +3415,7 @@ export class Editor {
     if (this.ptool !== null) this.setPatch(null);
     if (this.ltool !== null) this.setLiq(null);
     this.baseOrig = null;
+    this.texId = -1;
     this.baseWork = null;
     this.baseHealed = null;
     this.healedKey = "";
