@@ -101,7 +101,8 @@ export function audioSrc(path: string): Promise<string> {
         if (!r.ok) throw new Error(r.status === 403 ? "沒有權限讀取這個檔案" : `讀取失敗（HTTP ${r.status}）`);
         return r.blob();
       })
-      .then((b) => URL.createObjectURL(b))
+      // 舊版 macOS（Safari 14）不會自己判斷格式：沒有正確的 MIME 類型就會顯示「不支援這個音樂格式」
+      .then((b) => URL.createObjectURL(audioMime(path) && b.type !== audioMime(path) ? new Blob([b], { type: audioMime(path) }) : b))
       .catch((e) => {
         console.warn("audio fetch failed, falling back to asset URL", path, e);
         audioErrors.set(path, String(e?.message ?? e));
@@ -114,6 +115,21 @@ export function audioSrc(path: string): Promise<string> {
     blobUrls.set(path, p);
   }
   return p;
+}
+
+const AUDIO_MIME: Record<string, string> = {
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  mp4: "audio/mp4",
+  wav: "audio/wav",
+  aif: "audio/aiff",
+  aiff: "audio/aiff",
+  flac: "audio/flac",
+  ogg: "audio/ogg",
+};
+function audioMime(path: string): string {
+  return AUDIO_MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "";
 }
 
 /** 讀取一首音樂的長度（秒）；讀不到回傳 NaN */

@@ -99,7 +99,7 @@ h3 {
 
 /* ---------- grid ---------- */
 #center { position: relative; min-width: 0; min-height: 0; }
-#grid { position: absolute; inset: 33px 0 0 0; overflow-y: auto; outline: none; }
+#grid { position: absolute; top: 33px; right: 0; bottom: 0; left: 0; overflow-y: auto; outline: none; }
 #grid-spacer { position: relative; width: 100%; }
 .cell {
   position: absolute; top: 0; left: 0;
@@ -127,7 +127,7 @@ h3 {
 }
 .badge.warn { background: #c9372ccc; color: #fff; }
 
-.empty { position: absolute; inset: 33px 0 0 0; display: flex; align-items: center; justify-content: center; }
+.empty { position: absolute; top: 33px; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; }
 .empty-inner { text-align: center; }
 .empty h2 { margin: 0 0 4px; font-size: 22px; }
 .empty p { color: var(--muted); margin: 0 0 16px; }
@@ -153,7 +153,7 @@ h3 {
 .file-info b { color: var(--text); font-weight: 600; }
 
 /* ---------- overlays ---------- */
-.overlay { position: fixed; inset: 0; background: #0c0c0e; z-index: 10; display: flex; flex-direction: column; }
+.overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #0c0c0e; z-index: 10; display: flex; flex-direction: column; }
 .stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 0; }
 .stage img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
 .stage.zoom { overflow: auto; display: block; }
@@ -184,7 +184,7 @@ h3 {
 
 /* ---------- 選片標記 ---------- */
 .badge.caution { background: #d9822bcc; color: #fff; }
-#loupe-faces { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
+#loupe-faces { position: fixed; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; z-index: 11; }
 .face-box { position: fixed; border: 2px solid; border-radius: 4px; }
 .face-box span {
   position: absolute; left: -2px; top: -20px; white-space: nowrap;
@@ -199,7 +199,7 @@ h3 {
 .slideshow { background: #000; z-index: 30; outline: none; cursor: none; overflow: hidden; }
 .slideshow.awake, .slideshow.paused { cursor: default; }
 .slide-layer {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: contain;
   opacity: 0; transition: opacity 1s ease; will-change: opacity, transform;
 }
 .slideshow[data-transition="none"] .slide-layer { transition: none; }
@@ -230,7 +230,7 @@ h3 {
 }
 .slideshow.paused .slide-paused { display: block; }
 
-.modal { position: fixed; inset: 0; background: #000a; z-index: 25; display: flex; align-items: center; justify-content: center; }
+.modal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #000a; z-index: 25; display: flex; align-items: center; justify-content: center; }
 .modal-box {
   width: min(520px, calc(100% - 32px)); max-height: calc(100% - 48px); overflow-y: auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px 16px;
@@ -381,11 +381,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .settings-row span { flex: 1; }
 
 /* ---------------------------------------------------------------- 照片調整（仿 Camera Raw） */
-.editor { position: fixed; inset: 0; z-index: 30; display: flex; background: #111114; }
+.editor { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; display: flex; background: #111114; }
 .editor.hidden { display: none; }
 .ed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ed-stage { flex: 1; position: relative; min-height: 0; }
-.ed-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ed-stage canvas { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; }
 .ed-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--muted); pointer-events: none; }
 .ed-badge { position: absolute; left: 16px; top: 16px; background: #000a; color: #fff; padding: 3px 10px; border-radius: 6px; font-size: 12px; }
 .ed-strip { flex: none; height: 108px; display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; overflow-y: hidden; background: #18181b; border-top: 1px solid var(--line); }
@@ -418,7 +418,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .ed-tat-tabs { display: flex; gap: 2px; }
 .ed-tat-x { margin-left: 6px; color: var(--muted) !important; }
 .ed-stage.tat-on .ed-tool-hint { bottom: 60px; }
-.ed-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ed-overlay { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
 .ed-overlay.on { pointer-events: auto; }
 .ed-crop-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 12px; }
 .ed-crop-row select { flex: 1; min-width: 0; font-size: 12px; padding: 2px 4px; }
@@ -498,7 +498,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .settings-form > label.indent { margin-left: 22px; }
 
 /* ---------------------------------------------------------------- 從 Finder 拖入 */
-.drop-overlay { position: fixed; inset: 0; z-index: 45; background: #0009; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.drop-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 45; background: #0009; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .drop-overlay.hidden { display: none; }
 .drop-box { border: 3px dashed var(--accent); border-radius: 16px; padding: 36px 56px; background: #1d1d22ee; text-align: center; font-size: 18px; display: flex; flex-direction: column; gap: 8px; }
 .drop-icon { font-size: 44px; }
@@ -536,7 +536,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .filter-group.folded > .filter-sep { display: none; }
 
 /* ---------- 文字檔：預覽與內建編輯器 ---------- */
-.loupe-text { position: absolute; inset: 0 0 44px 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 28px 16px 70px; }
+.loupe-text { position: absolute; top: 0; right: 0; bottom: 44px; left: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 28px 16px 70px; }
 .loupe-text.hidden { display: none; }
 .lt-page {
   width: min(820px, 100%); background: #fff; color: #222; border-radius: 4px; box-shadow: 0 10px 40px #0008;
@@ -616,12 +616,12 @@ body.folder-dragging, body.folder-dragging * { cursor: grabbing !important; }
 .sub-tool input { accent-color: var(--accent); }
 .badge.cloud { background: #3a6ea5; color: #fff; }
 .badge.video { background: #000a; color: #fff; }
-#loupe-video { position: absolute; inset: 0 0 44px 0; width: 100%; height: calc(100% - 44px); background: #000; outline: none; }
+#loupe-video { position: absolute; top: 0; right: 0; bottom: 44px; left: 0; width: 100%; height: calc(100% - 44px); background: #000; outline: none; }
 .loupe-video-err { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); text-align: center; color: var(--text); }
 .loupe-video-err p { margin: 0 0 12px; color: var(--muted); }
 
 /* ---------- 截圖標註編輯器 ---------- */
-.annotator { position: fixed; inset: 0; z-index: 70; background: #121214; display: flex; flex-direction: column; outline: none; }
+.annotator { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 70; background: #121214; display: flex; flex-direction: column; outline: none; }
 .annotator.hidden { display: none; }
 .an-bar { display: flex; align-items: center; gap: 14px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .an-group { display: flex; align-items: center; gap: 4px; }
@@ -636,7 +636,7 @@ body.folder-dragging, body.folder-dragging * { cursor: grabbing !important; }
 .an-toggle.on { background: var(--accent); color: #111; border-color: var(--accent); }
 .an-stars { color: #ffcc00; display: flex; align-items: center; gap: 4px; }
 .an-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.an-stage canvas { position: absolute; inset: 0; }
+.an-stage canvas { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
 .an-editor { position: absolute; resize: none; border: 1px dashed #0a84ff; border-radius: 4px; padding: 0.15em 0.3em; outline: none; overflow: hidden; white-space: pre; z-index: 2; }
 .an-hint { padding: 5px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); }
 .search-box { margin: 2px 0 8px; }
