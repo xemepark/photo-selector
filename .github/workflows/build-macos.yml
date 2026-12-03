@@ -270,4 +270,117 @@ jobs:
           gh release create beta "$DMG_NAME" Photo-Selector-mac-universal.dmg -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "小日子寫真館 測試版 v${APP_VERSION}" \
-            --notes "自動編譯的最新測試版 v${APP_VERSION}（${BUILD_DATE}，${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
+            --notes "自動編譯的最新測試版 v${APP_VERSION}（${BUILD_DATE}，${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上（舊款 Intel Mac、macOS 10.15 請下載檔名有 Intel-macOS10.15 的版本）。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
+
+  # ---------------------------------------------------------------- 舊款 Intel Mac 版（macOS 10.15 Catalina 起）
+  # 與通用版分開的安裝檔（檔名有 Intel-macOS10.15），給無法升級到 macOS 11 的舊 Intel Mac。
+  # 只編 Intel；前端語法轉成舊版 Safari 也能執行的寫法。通用版發佈後再附加到同一個測試版 Release
+  beta-legacy:
+    if: github.ref_type == 'branch'
+    needs: beta
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: intel-legacy
+
+      - name: 安裝前端套件
+        run: npm ci
+
+      - name: 版本號
+        run: |
+          BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          echo "APP_VERSION=$BASE.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y%m%d)" >> "$GITHUB_ENV"
+
+      # 沒有 Apple 開發者憑證時，用自製憑證（Secret：MAC_SIGN_P12）簽署：
+      # 每一版的簽章身分相同，macOS 的螢幕錄影等權限更新後不用重新設定（ad-hoc 簽署每版都不同）
+      - name: 設定固定簽章（自製憑證）
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+        run: |
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then echo "已有 Apple 憑證，略過"; exit 0; fi
+          if [ -z "$MAC_SIGN_P12" ]; then echo "未設定 MAC_SIGN_P12，使用 ad-hoc 簽署"; exit 0; fi
+          NAME="Smallday Photo Selector"
+          KC="$RUNNER_TEMP/selfsign.keychain-db"
+          PW=$(uuidgen)
+          echo "$MAC_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P photoselector -T /usr/bin/codesign -A
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-certificate -c "$NAME" -p "$KC" > "$RUNNER_TEMP/sign.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/sign.pem" \
+            || sudo security add-trusted-cert -d -r trustAsRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/sign.pem" || true
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security find-identity -p codesigning "$KC"
+          # 先試簽一個檔案，確定憑證可用；不能用就退回 ad-hoc，不讓整個編譯失敗
+          printf "test" > "$RUNNER_TEMP/signtest"
+          if codesign -f -s "$NAME" --keychain "$KC" "$RUNNER_TEMP/signtest"; then
+            echo "使用自製憑證「$NAME」簽署"
+            echo "APPLE_SIGNING_IDENTITY=$NAME" >> "$GITHUB_ENV"
+          else
+            echo "::warning::自製憑證無法簽署，改用 ad-hoc"
+          fi
+
+      - name: 編譯舊款 Intel 版（macOS 10.15 起）
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_VERSION: ${{ env.APP_VERSION }}
+          MACOSX_DEPLOYMENT_TARGET: "10.15"
+          BUILD_TARGET: safari13
+        run: npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config '{"bundle":{"macOS":{"minimumSystemVersion":"10.15"}}}'
+
+      - name: 整理安裝檔
+        run: |
+          DMG=$(ls src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          # 自製憑證簽的安裝檔，macOS 會要求到「隱私權與安全性」強制打開；只簽 App、不簽安裝檔
+          if [ "$APPLE_SIGNING_IDENTITY" = "Smallday Photo Selector" ]; then
+            # 重新轉存一次安裝檔（不帶簽章）；還有簽章的話改用 App 重新做一個
+            hdiutil convert "$DMG" -format UDZO -o "$RUNNER_TEMP/unsigned.dmg"
+            mv -f "$RUNNER_TEMP/unsigned.dmg" "$DMG"
+            if codesign -dv "$DMG" 2>/dev/null; then
+              echo "轉存後仍有簽章，改用 App 重新製作安裝檔"
+              APPDIR=$(ls -d "$(dirname "$DMG")/../macos/"*.app | head -1)
+              STAGE="$RUNNER_TEMP/dmgstage"; rm -rf "$STAGE"; mkdir -p "$STAGE"
+              cp -R "$APPDIR" "$STAGE/"
+              ln -s /Applications "$STAGE/Applications"
+              hdiutil create -volname "小日子寫真館" -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+            fi
+            codesign -dv "$DMG" 2>&1 | head -1 || true
+          fi
+          OUT="Photo-Selector-Intel-macOS10.15-v${APP_VERSION}-${BUILD_DATE}.dmg"
+          cp "$DMG" "$OUT"
+          cp "$DMG" Photo-Selector-Intel-macOS10.15.dmg
+          echo "DMG_NAME=$OUT" >> "$GITHUB_ENV"
+          APP=$(ls -d src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app | head -1)
+          lipo -info "$APP/Contents/MacOS/"*
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist"
+          otool -l "$APP/Contents/MacOS/photo-selector" | grep -A3 -E "LC_BUILD_VERSION|LC_VERSION_MIN" | head -8
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.DMG_NAME }}
+          path: ${{ env.DMG_NAME }}
+          retention-days: 30
+
+      - name: 附加到測試版下載連結
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload beta "$DMG_NAME" Photo-Selector-Intel-macOS10.15.dmg --clobber -R "$GITHUB_REPOSITORY"

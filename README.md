@@ -18,6 +18,8 @@
 4. 開啟照片資料夾時，macOS 可能會詢問是否允許存取「圖片」、「桌面」或外接硬碟，請按「允許」。
 
 - 支援 macOS 11 Big Sur 以上，Apple Silicon（M1–M4）與 Intel Mac 都能用（通用版）。
+- 舊款 Intel Mac（無法升級到 macOS 11、例如 macOS 10.15 Catalina）：另外下載檔名有 **Intel-macOS10.15** 的安裝檔（只支援 Intel，請勿裝在 M 系列晶片的 Mac）：
+  https://github.com/xemepark/photo-selector/releases/download/beta/Photo-Selector-Intel-macOS10.15.dmg
 - Mac 上的快捷鍵用 ⌘ 取代 Ctrl：⌘O 開啟資料夾、⌘↑ 上一層、⌘A 全選、⌘R 選片分析。
 
 ### 自動編譯
