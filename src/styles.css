@@ -673,3 +673,7 @@ body.folder-dragging, body.folder-dragging * { cursor: grabbing !important; }
 }
 .an-notice.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .an-notice.error { border-color: #e5534b; }
+
+/* 拖移排序：插入位置 */
+.cell.drop-before { box-shadow: inset 4px 0 0 var(--accent); }
+.cell.drop-after { box-shadow: inset -4px 0 0 var(--accent); }

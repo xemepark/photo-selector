@@ -661,6 +661,127 @@ async fn transfer(
     .map_err(|e| e.to_string())
 }
 
+/// 自訂排序（拖移排序）存在資料夾裡的隱藏檔，換電腦、別人開同一個資料夾也是同樣的順序
+const ORDER_FILE: &str = ".photoselector-order.json";
+
+#[derive(Serialize, serde::Deserialize, Default)]
+struct OrderFile {
+    order: Vec<String>,
+}
+
+#[tauri::command]
+fn load_custom_order(dir: String) -> Vec<String> {
+    std::fs::read(PathBuf::from(dir).join(ORDER_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<OrderFile>(&b).ok())
+        .map(|o| o.order)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_custom_order(dir: String, keys: Vec<String>) -> Result<(), String> {
+    let path = PathBuf::from(&dir).join(ORDER_FILE);
+    let tmp = PathBuf::from(&dir).join(format!("{ORDER_FILE}.tmp"));
+    let data = serde_json::to_vec_pretty(&OrderFile { order: keys }).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, data).map_err(|e| format!("無法儲存排序：{e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("無法儲存排序：{e}"))
+}
+
+/// ⌘C 拷貝的項目（程式內）：貼上時沿用配對 RAW/JPEG、附屬檔與調整
+struct ClipState {
+    items: Vec<scan::Item>,
+    /// 寫進系統剪貼簿的檔案（用來判斷剪貼簿後來有沒有被別的程式換掉）
+    paths: Vec<PathBuf>,
+}
+static CLIP: std::sync::Mutex<Option<ClipState>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn pasteboard_write(paths: &[PathBuf]) -> Result<(), String> {
+    let js = "function run(argv){ObjC.import('AppKit');var pb=$.NSPasteboard.generalPasteboard;pb.clearContents;\
+var a=[];for(var i=0;i<argv.length;i++)a.push($.NSURL.fileURLWithPath(argv[i]));pb.writeObjects($(a));return 'ok';}";
+    let st = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).args(paths).output().map_err(|e| e.to_string())?;
+    if st.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&st.stderr).trim().to_string()) }
+}
+
+#[cfg(target_os = "macos")]
+fn pasteboard_read() -> Vec<PathBuf> {
+    let js = "ObjC.import('AppKit');var pb=$.NSPasteboard.generalPasteboard;var r=pb.readObjectsForClassesOptions($([$.NSURL]),$());\
+var o=[];if(r){for(var i=0;i<r.count;i++){var u=r.objectAtIndex(i);if(u.isFileURL)o.push(ObjC.unwrap(u.path));}}JSON.stringify(o);";
+    std::process::Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", js])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<Vec<String>>(&o.stdout).ok())
+        .map(|v| v.into_iter().map(PathBuf::from).collect())
+        .unwrap_or_default()
+}
+
+/// ⌘C：拷貝照片（含配對檔與附屬檔），也放進系統剪貼簿（可以到 Finder 貼上）
+#[tauri::command]
+async fn clipboard_copy(core: CoreState<'_>, session: u64, ids: Vec<u32>, folders: Vec<String>) -> Result<usize, String> {
+    let sess = core.session(session)?;
+    let items: Vec<scan::Item> = ids.iter().filter_map(|&i| sess.items.get(i as usize).cloned()).collect();
+    let mut paths: Vec<PathBuf> = items.iter().flat_map(|it| it.all_paths()).collect();
+    paths.extend(folders.iter().map(PathBuf::from));
+    if paths.is_empty() {
+        return Err("沒有選取任何項目".into());
+    }
+    let n = items.len() + folders.len();
+    #[cfg(target_os = "macos")]
+    {
+        let p2 = paths.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || pasteboard_write(&p2)).await;
+    }
+    *CLIP.lock().unwrap() = Some(ClipState { items, paths });
+    Ok(n)
+}
+
+/// ⌘V：把拷貝的項目貼到 dest。系統剪貼簿換成 Finder 拷貝的檔案時，改成原樣複製那些檔案
+#[tauri::command]
+async fn clipboard_paste(dest: String, apply_edits: Option<bool>) -> Result<ops::TransferResult, String> {
+    let dest = PathBuf::from(dest);
+    if !dest.is_dir() {
+        return Err("找不到目前的資料夾".into());
+    }
+    let bake = apply_edits.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let sys = pasteboard_read();
+        #[cfg(not(target_os = "macos"))]
+        let sys: Vec<PathBuf> = Vec::new();
+        let clip = CLIP.lock().unwrap();
+        let ours = clip.as_ref().filter(|c| {
+            if sys.is_empty() {
+                return true;
+            }
+            let mut a = c.paths.clone();
+            let mut b = sys.clone();
+            a.sort();
+            b.sort();
+            a == b
+        });
+        if let Some(c) = ours {
+            let refs: Vec<&scan::Item> = c.items.iter().collect();
+            let mut r = ops::transfer_ex(&refs, &dest, false, bake, true);
+            // 一起拷貝的資料夾
+            let dirs: Vec<PathBuf> = c.paths.iter().filter(|p| p.is_dir()).cloned().collect();
+            if !dirs.is_empty() {
+                let d = ops::copy_plain(&dirs, &dest);
+                r.done += d.done;
+                r.failed.extend(d.failed);
+            }
+            return Ok(r);
+        }
+        if sys.is_empty() {
+            return Err("剪貼簿裡沒有可以貼上的檔案".into());
+        }
+        Ok(ops::copy_plain(&sys, &dest))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 選片分析專用的執行緒池：最多用一半的 CPU 核心，留給縮圖與全螢幕預覽，操作才不會卡
 fn analysis_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
@@ -1398,6 +1519,10 @@ pub fn run() {
             download_cloud,
             video_src,
             capture_screen,
+            clipboard_copy,
+            load_custom_order,
+            save_custom_order,
+            clipboard_paste,
             photoshop_app,
             open_in_photoshop,
             save_image,

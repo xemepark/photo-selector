@@ -143,6 +143,11 @@ fn friendly_trash_error(e: &str) -> String {
 }
 
 pub fn transfer(items: &[&Item], dest: &Path, mv: bool, bake: bool) -> TransferResult {
+    transfer_ex(items, dest, mv, bake, false)
+}
+
+/// dup = true：複製到同一個資料夾時另存一份（檔名加 _1、_2，用於 ⌘V 貼上）
+pub fn transfer_ex(items: &[&Item], dest: &Path, mv: bool, bake: bool, dup: bool) -> TransferResult {
     let mut res = TransferResult::default();
     if let Err(e) = fs::create_dir_all(dest) {
         res.failed.push(format!("{}：{e}", dest.display()));
@@ -156,7 +161,7 @@ pub fn transfer(items: &[&Item], dest: &Path, mv: bool, bake: bool) -> TransferR
         let disp = it.display().path.clone();
         let mut ok = true;
         for (src, dst) in files.iter().zip(&targets) {
-            if src.parent() == Some(dest) && !mv {
+            if src.parent() == Some(dest) && !mv && !dup {
                 continue;
             }
             let r = if baked && *src == disp {
@@ -188,6 +193,49 @@ pub fn transfer(items: &[&Item], dest: &Path, mv: bool, bake: bool) -> TransferR
         }
     }
     res
+}
+
+/// 從 Finder 拷貝來的檔案 / 資料夾：原樣複製到 dest（同名時加 _1、_2）
+pub fn copy_plain(paths: &[PathBuf], dest: &Path) -> TransferResult {
+    let mut res = TransferResult::default();
+    for p in paths {
+        let r = if p.is_dir() {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut dst = dest.join(&name);
+            let mut n = 1;
+            while dst.exists() {
+                dst = dest.join(format!("{name}_{n}"));
+                n += 1;
+            }
+            if dest.starts_with(p) {
+                Err(io::Error::other("不能把資料夾貼到它自己裡面"))
+            } else {
+                copy_dir(p, &dst)
+            }
+        } else {
+            let dst = target_names(std::slice::from_ref(p), dest).remove(0);
+            copy_preserving(p, &dst)
+        };
+        match r {
+            Ok(()) => res.done += 1,
+            Err(e) => res.failed.push(format!("{}：{e}", p.display())),
+        }
+    }
+    res
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for e in fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &to)?;
+        } else {
+            copy_preserving(&e.path(), &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// 把整個資料夾（連同裡面的檔案）移到垃圾桶

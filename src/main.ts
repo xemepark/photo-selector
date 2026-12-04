@@ -85,6 +85,8 @@ const S = {
   /** 已刪除（移到垃圾桶）的項目：留在陣列裡維持 id = 索引，但不再顯示 */
   removed: new Set<number>(),
   sort: "name",
+  /** 自訂排序（拖移排序）：項目鍵 → 位置；存在資料夾的 .photoselector-order.json */
+  customOrder: new Map<string, number>(),
   sortDesc: false,
   metaLoaded: 0,
   loupe: false,
@@ -357,8 +359,83 @@ function sortValue(it: Item): number | string {
       return it.size;
     case "sharp":
       return cull.analysis.get(it.id)?.sharp ?? -1;
+    case "custom":
+      // 沒排過的（新加入的照片）排在最後，依檔名
+      return S.customOrder.get(orderKey(it)) ?? 1e9 + it.id;
     default:
       return "";
+  }
+}
+
+/** 自訂排序用的鍵（含子資料夾時加上子資料夾，避免同名衝突） */
+function orderKey(it: Item): string {
+  return it.sub ? `${it.sub}/${it.name}` : it.name;
+}
+
+/** 讀取資料夾的自訂排序 */
+function loadCustomOrder(dir: string) {
+  S.customOrder = new Map();
+  api
+    .loadCustomOrder(dir)
+    .then((keys) => {
+      if (S.dir !== dir) return;
+      S.customOrder = new Map(keys.map((k, i) => [k, i]));
+      if (S.sort === "custom") update();
+    })
+    .catch(() => {});
+}
+
+/** 拖移排序：把拖曳的照片插到縮圖區第 target 個位置之前（target = 畫面上的順序） */
+async function reorderTo(target: number, ids: number[]) {
+  const moving = new Set(ids.filter((id) => S.viewIndex.has(id)));
+  if (!moving.size) return;
+  const view = S.view;
+  const moved = view.filter((it) => moving.has(it.id));
+  const rest = view.filter((it) => !moving.has(it.id));
+  const at = view.slice(0, target).filter((it) => !moving.has(it.id)).length;
+  const next = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+  if (next.every((it, i) => it === view[i])) return; // 放回原位：不用改
+  // 沒顯示出來的照片（被篩選掉）排在後面，維持原本的相對順序
+  const shown = new Set(next.map((it) => it.id));
+  const hidden = S.items.filter((it) => !shown.has(it.id)).sort((a, b) => (sortValueCustom(a) as number) - (sortValueCustom(b) as number));
+  const keys = [...next, ...hidden].map(orderKey);
+  S.customOrder = new Map(keys.map((k, i) => [k, i]));
+  const switched = S.sort !== "custom";
+  S.sort = "custom";
+  S.sortDesc = false;
+  $<HTMLSelectElement>("sort").value = "custom";
+  $("sort-dir").textContent = "↓";
+  update();
+  if (switched) toast("已改用「自訂（拖移排序）」，可以在排序選單改回其他排序");
+  try {
+    await api.saveCustomOrder(S.dir, keys);
+  } catch (e) {
+    toast(`無法儲存排序：${e}`, 6000);
+  }
+}
+
+function sortValueCustom(it: Item): number {
+  return S.customOrder.get(orderKey(it)) ?? 1e9 + it.id;
+}
+
+/** 拖放座標下的照片格子與要插入的位置（格子左半 = 插在它前面，右半 = 後面）；不在照片上回傳 null */
+function insertAt(pos: { x: number; y: number } | undefined): { cell: HTMLElement; target: number; after: boolean } | null {
+  const el = elementAtDrop(pos);
+  const cell = el?.closest<HTMLElement>(".cell:not(.folder-cell)");
+  if (!cell || !pos) return null;
+  const r = cell.getBoundingClientRect();
+  const x = IS_MAC_UI ? pos.x : pos.x / (window.devicePixelRatio || 1);
+  const after = x > r.left + r.width / 2;
+  return { cell, target: Number(cell.dataset.index) + (after ? 1 : 0), after };
+}
+
+function markInsert(m: { cell: HTMLElement; after: boolean } | null) {
+  document.querySelectorAll<HTMLElement>(".cell.drop-before, .cell.drop-after").forEach((c) => {
+    if (c !== m?.cell) c.classList.remove("drop-before", "drop-after");
+  });
+  if (m) {
+    m.cell.classList.toggle("drop-before", !m.after);
+    m.cell.classList.toggle("drop-after", m.after);
   }
 }
 
@@ -701,6 +778,7 @@ async function openFolder(path: string, quiet = false): Promise<boolean> {
   S.overrides.clear();
   S.removed.clear();
   cull.clear();
+  loadCustomOrder(res.dir);
   S.selected = new Set(res.items.length ? [0] : []);
   for (const k of FILTER_KEYS) S.filters[k].clear();
   flushEarlyMeta();
@@ -2047,6 +2125,73 @@ $("btn-new-text").addEventListener("click", () => textEditor.openNew(S.dir));
 
 // ---------------------------------------------------------------- keyboard
 
+// ---------------------------------------------------------------- ⌘C 拷貝 / ⌘V 貼上（照片檔案）
+
+/** 現在可以處理照片的拷貝 / 貼上（不是在打字、沒有其他視窗擋著） */
+function clipReady(): boolean {
+  if (editor.isOpen || textEditor.isOpen || annotator.isOpen) return false;
+  if (document.querySelector("dialog[open], .modal:not(.hidden)")) return false;
+  const t = document.activeElement as HTMLElement | null;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return false;
+  // 有選取網頁文字（例如資訊面板）時讓系統拷貝文字
+  return !(window.getSelection()?.toString() ?? "");
+}
+
+let lastClipAt = 0;
+async function copyToClipboard() {
+  const ids = targets();
+  const folders = !ids.length && S.folderSel ? [S.folderSel] : [];
+  if (!ids.length && !folders.length) return toast("沒有選取任何照片");
+  try {
+    const n = await api.clipboardCopy(S.session, ids, folders);
+    toast(`已拷貝 ${n} 個項目，到其他資料夾按 ⌘V 貼上`);
+  } catch (e) {
+    toast(String(e), 6000);
+  }
+}
+
+async function pasteFromClipboard() {
+  if (!S.dir) return toast("請先開啟一個資料夾");
+  try {
+    const r = await api.clipboardPaste(S.dir, transferBake.checked);
+    notify(`已貼上 ${r.done} 個項目${r.failed.length ? `，${r.failed.length} 個檔案失敗：${r.failed[0]}` : ""}`);
+    if (r.failed.length) console.warn(r.failed);
+    await doRefreshFolder(true);
+    void folderTree.refresh();
+  } catch (e) {
+    toast(String(e), 6000);
+  }
+}
+
+// 選單的「拷貝 / 貼上」（⌘C / ⌘V）會送出 copy / paste 事件；直接按鍵也處理（避免兩邊重複執行）
+document.addEventListener("copy", (ev) => {
+  if (!clipReady() || Date.now() - lastClipAt < 400) return;
+  ev.preventDefault();
+  lastClipAt = Date.now();
+  void copyToClipboard();
+});
+document.addEventListener("paste", (ev) => {
+  if (!clipReady() || Date.now() - lastClipAt < 400) return;
+  ev.preventDefault();
+  lastClipAt = Date.now();
+  void pasteFromClipboard();
+});
+document.addEventListener(
+  "keydown",
+  (ev) => {
+    const mod = IS_MAC_UI ? ev.metaKey : ev.ctrlKey;
+    if (!mod || ev.shiftKey || ev.altKey || !clipReady()) return;
+    const k = ev.key.toLowerCase();
+    if (k !== "c" && k !== "v") return;
+    ev.stopPropagation();
+    if (Date.now() - lastClipAt < 400) return ev.preventDefault();
+    ev.preventDefault();
+    lastClipAt = Date.now();
+    void (k === "c" ? copyToClipboard() : pasteFromClipboard());
+  },
+  true,
+);
+
 document.addEventListener("keydown", (ev) => {
   // 調整視窗開著時，按鍵全部交給它（包含焦點在滑桿上時的 Esc / Enter）
   if (editor.isOpen) {
@@ -2609,19 +2754,27 @@ async function openPath(text: string): Promise<boolean> {
     // 自己的縮圖拖到縮圖區的子資料夾上：反白那個資料夾；放下 = 複製 / 移動到該資料夾
     if (ownDrop) {
       if (p.type === "over" || p.type === "enter") {
-        markDropTab(tabs.length > 1 ? tabAt(p.position) : -1);
-        markDropFolder(folderCellAt(p.position));
+        const ti = tabs.length > 1 ? tabAt(p.position) : -1;
+        const fc = folderCellAt(p.position);
+        markDropTab(ti);
+        markDropFolder(fc);
+        // 拖到縮圖區的照片之間：顯示插入位置（拖移排序）
+        markInsert(ti < 0 && !fc && !editor.isOpen ? insertAt(p.position) : null);
       } else if (p.type === "leave") {
         markDropTab(-1);
         markDropFolder(null);
+        markInsert(null);
       } else if (p.type === "drop") {
         markDropTab(-1);
         markDropFolder(null);
+        markInsert(null);
         ownDrop = false;
         const i = tabs.length > 1 ? tabAt(p.position) : -1;
         const fc = folderCellAt(p.position);
+        const ins = i < 0 && !fc && !editor.isOpen ? insertAt(p.position) : null;
         if (i >= 0) dropOnTab(i, dragIds);
         else if (fc) dropOnFolder(fc, dragIds);
+        else if (ins) void reorderTo(ins.target, dragIds);
       }
       return;
     }
@@ -2706,6 +2859,7 @@ function showCellMenu(index: number, ev: MouseEvent) {
     ...(it.kind === "text" ? ([["textedit", "編輯文字…"], ["-", ""]] as [string, string][]) : []),
     ...(it.kind !== "text" && it.kind !== "video" ? ([["annotate", "標註…（加文字、箭頭、星等）"]] as [string, string][]) : []),
     ["reveal", isMac ? "在 Finder 中顯示" : "在檔案總管中顯示"],
+    ["clip-copy", n > 1 ? `拷貝 ${n} 張` : "拷貝", isMac ? "⌘C" : "Ctrl+C"],
     ...(photoshopName && it.kind !== "text" && it.kind !== "video"
       ? ([
           ["ps", n > 1 ? `用 Photoshop 開啟 ${n} 張` : "用 Photoshop 開啟"],
@@ -2774,6 +2928,7 @@ ctxMenu.addEventListener("click", (ev) => {
   else if (a === "rethumb") void regenerateThumbs();
   else if (a === "edit") openEditor();
   else if (a === "reset-edit") void resetEdits();
+  else if (a === "clip-copy") void copyToClipboard();
   else if (a === "rotl") void rotateTargets(false);
   else if (a === "rotr") void rotateTargets(true);
   else if (a === "zip") void makeZip();

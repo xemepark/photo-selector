@@ -95,26 +95,83 @@ export function mediaErrorText(err: MediaError | null | undefined): string {
 export function audioSrc(path: string): Promise<string> {
   let p = blobUrls.get(path);
   if (!p) {
-    const direct = convertFileSrc(path);
-    p = fetch(direct)
-      .then((r) => {
-        if (!r.ok) throw new Error(r.status === 403 ? "沒有權限讀取這個檔案" : `讀取失敗（HTTP ${r.status}）`);
-        return r.blob();
-      })
-      // 舊版 macOS（Safari 14）不會自己判斷格式：沒有正確的 MIME 類型就會顯示「不支援這個音樂格式」
-      .then((b) => URL.createObjectURL(audioMime(path) && b.type !== audioMime(path) ? new Blob([b], { type: audioMime(path) }) : b))
-      .catch((e) => {
-        console.warn("audio fetch failed, falling back to asset URL", path, e);
-        audioErrors.set(path, String(e?.message ?? e));
-        return direct;
-      })
-      .then((u) => {
-        readyUrls.set(path, u);
-        return u;
-      });
+    p = pickAudioSrc(path).then((u) => {
+      readyUrls.set(path, u);
+      return u;
+    });
     blobUrls.set(path, p);
   }
   return p;
+}
+
+/** 試著載入音樂的長度資訊，可以播放回傳 true */
+function probeAudio(src: string, timeoutMs = 6000): Promise<{ ok: boolean; err: string }> {
+  return new Promise((resolve) => {
+    const a = new Audio();
+    a.preload = "metadata";
+    const done = (ok: boolean, err = "") => {
+      clearTimeout(t);
+      a.removeAttribute("src");
+      a.load();
+      resolve({ ok, err });
+    };
+    const t = setTimeout(() => done(false, "讀取逾時"), timeoutMs);
+    a.addEventListener("loadedmetadata", () => done(true), { once: true });
+    a.addEventListener("error", () => done(false, mediaErrorText(a.error)), { once: true });
+    a.src = src;
+  });
+}
+
+/**
+ * 依序嘗試：blob（標明格式）→ asset 協定直接讀檔 → data 網址。
+ * 舊版 macOS（Safari 14）的 WebKit 播不了某些來源，找出這台電腦可以播的那一種
+ */
+async function pickAudioSrc(path: string): Promise<string> {
+  const direct = convertFileSrc(path);
+  const mime = audioMime(path);
+  let blob: Blob | null = null;
+  try {
+    const r = await fetch(direct);
+    if (!r.ok) throw new Error(r.status === 403 ? "沒有權限讀取這個檔案" : `讀取失敗（HTTP ${r.status}）`);
+    blob = await r.blob();
+    if (mime && blob.type !== mime) blob = new Blob([blob], { type: mime });
+  } catch (e) {
+    console.warn("audio fetch failed", path, e);
+    audioErrors.set(path, String((e as Error)?.message ?? e));
+  }
+  const tries: (() => Promise<string>)[] = [];
+  if (blob) tries.push(async () => URL.createObjectURL(blob!));
+  tries.push(async () => direct);
+  if (blob && blob.size < 80 * 1024 * 1024)
+    tries.push(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result as string);
+          fr.onerror = () => reject(fr.error);
+          fr.readAsDataURL(blob!);
+        }),
+    );
+  let first = "";
+  let lastErr = "";
+  for (const make of tries) {
+    let u: string;
+    try {
+      u = await make();
+    } catch {
+      continue;
+    }
+    first ||= u;
+    const r = await probeAudio(u);
+    if (r.ok) {
+      audioErrors.delete(path);
+      return u;
+    }
+    lastErr = r.err;
+    if (u.startsWith("blob:") && u !== first) URL.revokeObjectURL(u);
+  }
+  if (lastErr) audioErrors.set(path, lastErr);
+  return first || direct;
 }
 
 const AUDIO_MIME: Record<string, string> = {
