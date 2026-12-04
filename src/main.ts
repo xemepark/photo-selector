@@ -604,6 +604,7 @@ searchInput.addEventListener("keydown", (e) => {
 let pendingUpdate = 0;
 /** 重新計算檢視並重畫。resetGrid = 排序或篩選改變，需要重新配置格子 */
 function update(opts: { resetGrid?: boolean } = {}) {
+  updatePrivateButton();
   recomputeView();
   // 子資料夾排在照片前面（也依評等 / 標籤 / 檔案類型篩選）
   grid.setFolders(visibleFolders());
@@ -2124,6 +2125,62 @@ const textEditor = new TextEditor({
 $("btn-new-text").addEventListener("click", () => textEditor.openNew(S.dir));
 
 // ---------------------------------------------------------------- keyboard
+
+// ---------------------------------------------------------------- 不公開 / 公開（檔名前面加上 / 移除「xxx-」）
+
+// 用函式而不是常數：update() 可能在這段程式執行前就被呼叫
+function privatePrefix() {
+  return "xxx-";
+}
+/** 目前資料夾（不含子資料夾）裡的照片 */
+function folderPhotos(): Item[] {
+  return S.items.filter((it) => !it.sub && it.kind !== "text" && it.kind !== "video" && !S.removed.has(it.id));
+}
+function isPrivateName(name: string) {
+  return name.toLowerCase().startsWith(privatePrefix());
+}
+/** 資料夾裡的照片都已經加上 xxx- = 不公開 */
+function folderIsPrivate(): boolean {
+  const ph = folderPhotos();
+  return ph.length > 0 && ph.every((it) => isPrivateName(it.name));
+}
+function updatePrivateButton() {
+  const b = $<HTMLButtonElement>("btn-private");
+  const priv = folderIsPrivate();
+  b.textContent = priv ? "🔓 設為公開（移除 xxx-）" : "🔒 設為不公開（加上 xxx-）";
+  b.classList.toggle("private-on", priv);
+  b.disabled = !folderPhotos().length;
+}
+let privateBusy = false;
+async function togglePrivate() {
+  if (privateBusy || !S.dir) return;
+  const ph = folderPhotos();
+  if (!ph.length) return toast("這個資料夾沒有照片");
+  const makePublic = folderIsPrivate();
+  const entries = ph
+    .map((it) => ({
+      id: it.id,
+      stem: makePublic ? it.name.slice(privatePrefix().length) : isPrivateName(it.name) ? it.name : privatePrefix() + it.name,
+    }))
+    .filter((e, i) => e.stem !== ph[i].name && e.stem.trim());
+  if (!entries.length) return updatePrivateButton();
+  privateBusy = true;
+  toast(`正在${makePublic ? "移除" : "加上"}「xxx-」：${entries.length} 個檔案…`, 60000);
+  try {
+    const r = await api.batchRename(S.session, entries, "rename", null, false);
+    await doRefreshFolder(true);
+    toast(
+      `${makePublic ? "已設為公開，移除" : "已設為不公開，加上"}「xxx-」：${r.done} 張${r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : ""}`,
+      r.failed.length ? 8000 : 3000,
+    );
+  } catch (e) {
+    toast(`無法更改檔名：${e}`, 6000);
+  } finally {
+    privateBusy = false;
+    updatePrivateButton();
+  }
+}
+$("btn-private").addEventListener("click", () => void togglePrivate());
 
 // ---------------------------------------------------------------- ⌘C 拷貝 / ⌘V 貼上（照片檔案）
 

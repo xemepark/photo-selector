@@ -677,3 +677,4 @@ body.folder-dragging, body.folder-dragging * { cursor: grabbing !important; }
 /* 拖移排序：插入位置 */
 .cell.drop-before { box-shadow: inset 4px 0 0 var(--accent); }
 .cell.drop-after { box-shadow: inset -4px 0 0 var(--accent); }
+#btn-private.private-on { border-color: #e5534b; color: #ff8a80; }
