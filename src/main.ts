@@ -2163,15 +2163,34 @@ async function togglePrivate() {
       stem: makePublic ? it.name.slice(privatePrefix().length) : isPrivateName(it.name) ? it.name : privatePrefix() + it.name,
     }))
     .filter((e, i) => e.stem !== ph[i].name && e.stem.trim());
-  if (!entries.length) return updatePrivateButton();
+  // 問要不要連資料夾名稱一起改（預設：套用）
+  const dirName = folderLabel(S.dir);
+  const dirPrivate = isPrivateName(dirName);
+  const newDirName = makePublic ? (dirPrivate ? dirName.slice(privatePrefix().length) : "") : dirPrivate ? "" : privatePrefix() + dirName;
+  let renameDir = false;
+  if (newDirName.trim())
+    renameDir = await ask(
+      `要把資料夾名稱也一併${makePublic ? "移除" : "加上"}「xxx-」嗎？\n\n「${dirName}」\n→「${newDirName}」`,
+      { title: makePublic ? "設為公開" : "設為不公開", okLabel: "套用", cancelLabel: "不套用" },
+    );
+  if (!entries.length && !renameDir) return updatePrivateButton();
   privateBusy = true;
   toast(`正在${makePublic ? "移除" : "加上"}「xxx-」：${entries.length} 個檔案…`, 60000);
   try {
-    const r = await api.batchRename(S.session, entries, "rename", null, false);
-    await doRefreshFolder(true);
+    const r = entries.length ? await api.batchRename(S.session, entries, "rename", null, false) : { done: 0, failed: [] as string[] };
+    if (entries.length) await doRefreshFolder(true);
+    let dirNote = "";
+    if (renameDir) {
+      try {
+        await applyFolderRename(S.dir, newDirName);
+        dirNote = `，資料夾改為「${newDirName}」`;
+      } catch (e) {
+        dirNote = `，資料夾名稱無法更改（${e}）`;
+      }
+    }
     toast(
-      `${makePublic ? "已設為公開，移除" : "已設為不公開，加上"}「xxx-」：${r.done} 張${r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : ""}`,
-      r.failed.length ? 8000 : 3000,
+      `${makePublic ? "已設為公開，移除" : "已設為不公開，加上"}「xxx-」：${r.done} 張${dirNote}${r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : ""}`,
+      r.failed.length || dirNote.includes("無法") ? 8000 : 4000,
     );
   } catch (e) {
     toast(`無法更改檔名：${e}`, 6000);
@@ -3117,26 +3136,7 @@ function renameFolder(path: string) {
     async (name) => {
       if (name === old) return null;
       try {
-        const np = await api.renameFolder(path, name);
-        const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
-        const moved = (p: string) => (p === path ? np : p.startsWith(path + sep) ? np + p.slice(path.length) : null);
-        tabs.forEach((t, i) => {
-          const m = moved(t.dir);
-          if (m) tabs[i] = { ...t, dir: m };
-        });
-        saveTabs();
-        renderTabs();
-        const cur = S.dir ? moved(S.dir) : null;
-        if (cur) {
-          // 改的是目前這個資料夾（或它的上層）：換成新路徑重新讀取，保留選取與捲動
-          S.dir = cur;
-          pathInput.value = cur;
-          await doRefreshFolder(true);
-        } else if (S.subdirs.some((d) => d.path === path)) {
-          await doRefreshFolder(true);
-          grid.highlightFolder(np);
-        }
-        void folderTree.refresh();
+        await applyFolderRename(path, name);
         toast(`已重新命名為「${name}」`);
         return null;
       } catch (e) {
@@ -3145,6 +3145,31 @@ function renameFolder(path: string) {
     },
     "重新命名",
   );
+}
+
+/** 重新命名資料夾，並更新分頁、目前資料夾與資料夾樹；回傳新路徑 */
+async function applyFolderRename(path: string, name: string): Promise<string> {
+  const np = await api.renameFolder(path, name);
+  const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
+  const moved = (p: string) => (p === path ? np : p.startsWith(path + sep) ? np + p.slice(path.length) : null);
+  tabs.forEach((t, i) => {
+    const m = moved(t.dir);
+    if (m) tabs[i] = { ...t, dir: m };
+  });
+  saveTabs();
+  renderTabs();
+  const cur = S.dir ? moved(S.dir) : null;
+  if (cur) {
+    // 改的是目前這個資料夾（或它的上層）：換成新路徑重新讀取，保留選取與捲動
+    S.dir = cur;
+    pathInput.value = cur;
+    await doRefreshFolder(true);
+  } else if (S.subdirs.some((d) => d.path === path)) {
+    await doRefreshFolder(true);
+    grid.highlightFolder(np);
+  }
+  void folderTree.refresh();
+  return np;
 }
 
 function newFolder() {
