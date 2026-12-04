@@ -2132,9 +2132,13 @@ $("btn-new-text").addEventListener("click", () => textEditor.openNew(S.dir));
 function privatePrefix() {
   return "xxx-";
 }
-/** 目前資料夾（不含子資料夾）裡的照片 */
+/** 目前資料夾（不含子資料夾）裡的照片、影片與文字檔 */
 function folderPhotos(): Item[] {
-  return S.items.filter((it) => !it.sub && it.kind !== "text" && it.kind !== "video" && !S.removed.has(it.id));
+  return S.items.filter((it) => !it.sub && !S.removed.has(it.id));
+}
+/** 改名用的主檔名：影片 / 文字檔的項目名稱含副檔名，要去掉（副檔名由後端保留） */
+function itemStem(it: Item): string {
+  return it.kind === "text" || it.kind === "video" ? it.name.replace(/\.[^.]+$/, "") : it.name;
 }
 function isPrivateName(name: string) {
   return name.toLowerCase().startsWith(privatePrefix());
@@ -2155,14 +2159,15 @@ let privateBusy = false;
 async function togglePrivate() {
   if (privateBusy || !S.dir) return;
   const ph = folderPhotos();
-  if (!ph.length) return toast("這個資料夾沒有照片");
+  if (!ph.length) return toast("這個資料夾沒有照片、影片或文字檔");
   const makePublic = folderIsPrivate();
   const entries = ph
-    .map((it) => ({
-      id: it.id,
-      stem: makePublic ? it.name.slice(privatePrefix().length) : isPrivateName(it.name) ? it.name : privatePrefix() + it.name,
-    }))
-    .filter((e, i) => e.stem !== ph[i].name && e.stem.trim());
+    .map((it) => {
+      const st = itemStem(it);
+      return { id: it.id, cur: st, stem: makePublic ? (isPrivateName(st) ? st.slice(privatePrefix().length) : st) : isPrivateName(st) ? st : privatePrefix() + st };
+    })
+    .filter((e) => e.stem !== e.cur && e.stem.trim())
+    .map(({ id, stem }) => ({ id, stem }));
   // 問要不要連資料夾名稱一起改（預設：套用）
   const dirName = folderLabel(S.dir);
   const dirPrivate = isPrivateName(dirName);
@@ -2175,7 +2180,7 @@ async function togglePrivate() {
     );
   if (!entries.length && !renameDir) return updatePrivateButton();
   privateBusy = true;
-  toast(`正在${makePublic ? "移除" : "加上"}「xxx-」：${entries.length} 個檔案…`, 60000);
+  toast(`正在${makePublic ? "移除" : "加上"}「xxx-」：${entries.length} 個項目…`, 60000);
   try {
     const r = entries.length ? await api.batchRename(S.session, entries, "rename", null, false) : { done: 0, failed: [] as string[] };
     if (entries.length) await doRefreshFolder(true);
@@ -2189,7 +2194,7 @@ async function togglePrivate() {
       }
     }
     toast(
-      `${makePublic ? "已設為公開，移除" : "已設為不公開，加上"}「xxx-」：${r.done} 張${dirNote}${r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : ""}`,
+      `${makePublic ? "已設為公開，移除" : "已設為不公開，加上"}「xxx-」：${r.done} 個項目${dirNote}${r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : ""}`,
       r.failed.length || dirNote.includes("無法") ? 8000 : 4000,
     );
   } catch (e) {
