@@ -285,8 +285,11 @@ fn video_src(app: AppHandle, core: CoreState<'_>, session: u64, id: u32) -> Resu
 /// 取消時回傳 None；成功回傳暫存的 PNG 路徑（已允許 asset 協定讀取）
 #[tauri::command]
 async fn capture_screen(app: AppHandle) -> Result<Option<String>, String> {
+    if cfg!(target_os = "windows") {
+        return capture_screen_windows(app).await;
+    }
     if !cfg!(target_os = "macos") {
-        return Err("截圖功能只支援 macOS；可以在照片上按右鍵「標註…」標註現有的圖片".into());
+        return Err("截圖功能只支援 macOS 與 Windows；可以在照片上按右鍵「標註…」標註現有的圖片".into());
     }
     // 舊版（ad-hoc 簽署）留下的螢幕錄影權限紀錄記著舊簽章：系統設定開關打開也對不上新版，
     // 會一直要求授權。改用固定簽章後第一次截圖前清掉一次（只清這個程式自己的紀錄）
@@ -298,10 +301,7 @@ async fn capture_screen(app: AppHandle) -> Result<Option<String>, String> {
             let _ = std::fs::write(&mark, b"1");
         }
     }
-    let tmp = std::env::temp_dir().join(format!(
-        "photo-selector-shot-{}.png",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-    ));
+    let tmp = shot_tmp_path();
     let t2 = tmp.clone();
     tauri::async_runtime::spawn_blocking(move || std::process::Command::new("screencapture").args(["-i", "-x"]).arg(&t2).status())
         .await
@@ -312,6 +312,63 @@ async fn capture_screen(app: AppHandle) -> Result<Option<String>, String> {
     }
     app.asset_protocol_scope().allow_file(&tmp).map_err(|e| e.to_string())?;
     Ok(Some(tmp.to_string_lossy().into_owned()))
+}
+
+/// 暫存截圖的路徑
+fn shot_tmp_path() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "photo-selector-shot-{}.png",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+    ))
+}
+
+/// 執行 PowerShell（Windows；不跳出黑色視窗）
+#[cfg(target_os = "windows")]
+fn powershell(script: &str) -> std::io::Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+}
+
+/// Windows 截圖：開啟系統的「剪取工具」框選（與 Win+Shift+S 相同），等它把圖放進剪貼簿後存成 PNG。
+/// 取消（約 2 分鐘內沒有截圖）回傳 None
+#[cfg(target_os = "windows")]
+async fn capture_screen_windows(app: AppHandle) -> Result<Option<String>, String> {
+    let tmp = shot_tmp_path();
+    let out = tmp.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        r#"Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+[System.Windows.Forms.Clipboard]::Clear()
+Start-Process 'ms-screenclip:'
+$seen = $false
+for ($i = 0; $i -lt 600; $i++) {{
+  Start-Sleep -Milliseconds 200
+  if ([System.Windows.Forms.Clipboard]::ContainsImage()) {{
+    $img = [System.Windows.Forms.Clipboard]::GetImage()
+    $img.Save('{out}', [System.Drawing.Imaging.ImageFormat]::Png)
+    exit 0
+  }}
+  $p = Get-Process -Name ScreenClippingHost,SnippingTool -ErrorAction SilentlyContinue
+  if ($p) {{ $seen = $true }} elseif ($seen -and $i -gt 10) {{ Start-Sleep -Milliseconds 600; if (-not [System.Windows.Forms.Clipboard]::ContainsImage()) {{ exit 2 }} }}
+}}
+exit 2"#
+    );
+    tauri::async_runtime::spawn_blocking(move || powershell(&script))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("無法截圖：{e}"))?;
+    if !tmp.is_file() {
+        return Ok(None);
+    }
+    app.asset_protocol_scope().allow_file(&tmp).map_err(|e| e.to_string())?;
+    Ok(Some(tmp.to_string_lossy().into_owned()))
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn capture_screen_windows(_app: AppHandle) -> Result<Option<String>, String> {
+    Err("只支援 Windows".into())
 }
 
 /// 儲存標註好的圖片（PNG，base64）到資料夾；同名時自動加 _1、_2，回傳完整路徑
@@ -346,13 +403,23 @@ async fn save_image(dir: String, name: String, data: String, overwrite: Option<S
 #[tauri::command]
 async fn copy_image(data: String) -> Result<(), String> {
     use base64::Engine;
-    if !cfg!(target_os = "macos") {
-        return Err("只支援 macOS".into());
+    if !cfg!(any(target_os = "macos", target_os = "windows")) {
+        return Err("只支援 macOS 與 Windows".into());
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let tmp = std::env::temp_dir().join("photo-selector-clip.png");
         std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        {
+            let p = tmp.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [System.Drawing.Image]::FromFile('{p}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+            );
+            let o = powershell(&script).map_err(|e| e.to_string())?;
+            return if o.status.success() { Ok(()) } else { Err("無法放進剪貼簿".to_string()) };
+        }
+        #[allow(unreachable_code)]
         let script = format!("set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)", tmp.to_string_lossy().replace('"', "\\\""));
         let st = std::process::Command::new("osascript").arg("-e").arg(script).status().map_err(|e| e.to_string())?;
         if st.success() { Ok(()) } else { Err("無法放進剪貼簿".to_string()) }
@@ -1063,6 +1130,28 @@ async fn open_item(core: CoreState<'_>, session: u64, id: u32) -> Result<(), Str
 
 /// 找已安裝的 Photoshop（有好幾版時用最新的）：/Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app
 fn find_photoshop() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        // C:\Program Files\Adobe\Adobe Photoshop 2025\Photoshop.exe
+        let mut found: Vec<PathBuf> = Vec::new();
+        for var in ["ProgramFiles", "ProgramW6432"] {
+            let Some(pf) = std::env::var_os(var) else { continue };
+            let Ok(rd) = std::fs::read_dir(PathBuf::from(pf).join("Adobe")) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let exe = e.path().join("Photoshop.exe");
+                if name.starts_with("Adobe Photoshop") && exe.is_file() && !found.contains(&exe) {
+                    found.push(exe);
+                }
+            }
+        }
+        found.sort_by_key(|p| {
+            let n = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (!n.contains("Beta"), scan::natural_key(&n))
+        });
+        return found.pop();
+    }
+    #[allow(unreachable_code)]
     if !cfg!(target_os = "macos") {
         return None;
     }
@@ -1093,7 +1182,10 @@ fn find_photoshop() -> Option<PathBuf> {
 /// 已安裝的 Photoshop 名稱（例如「Adobe Photoshop 2025」）；沒安裝回傳 None
 #[tauri::command]
 fn photoshop_app() -> Option<String> {
-    find_photoshop().and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned()))
+    let p = find_photoshop()?;
+    // Windows 是 …\Adobe Photoshop 2025\Photoshop.exe：用資料夾名稱
+    let named = if cfg!(target_os = "windows") { p.parent()?.to_path_buf() } else { p };
+    named.file_stem().map(|n| n.to_string_lossy().into_owned())
 }
 
 /// 用 Photoshop 開啟照片（RAW + JPEG 的組合開 RAW 檔，Photoshop 會先用 Camera Raw 開啟 RAW）
@@ -1110,6 +1202,12 @@ async fn open_in_photoshop(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> 
     if files.is_empty() {
         return Err("沒有可以開啟的照片".into());
     }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new(&app).args(&files).spawn().map_err(|e| format!("無法開啟 Photoshop：{e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
     let st = std::process::Command::new("open").arg("-a").arg(&app).args(&files).status().map_err(|e| e.to_string())?;
     if st.success() {
         Ok(())

@@ -2094,6 +2094,7 @@ async function captureAndAnnotate() {
   }
 }
 $("btn-screenshot").addEventListener("click", () => void captureAndAnnotate());
+if (!IS_MAC_UI) $("btn-screenshot").title = "截取螢幕畫面，馬上在上面加文字、箭頭、框線、星等標註（Ctrl+Shift+S）";
 
 /** 在現有的照片上標註（存成新的 PNG，原圖不動） */
 async function annotatePhoto(id: number) {
@@ -2925,7 +2926,7 @@ function hideMenu() {
 
 /** 已安裝的 Photoshop（沒安裝就不顯示右鍵的「用 Photoshop 開啟」） */
 let photoshopName: string | null = null;
-if (IS_MAC_UI) api.photoshopApp().then((n) => (photoshopName = n)).catch(() => {});
+api.photoshopApp().then((n) => (photoshopName = n)).catch(() => {});
 
 function showCellMenu(index: number, ev: MouseEvent) {
   const it = S.view[index];

@@ -22,6 +22,13 @@
   https://github.com/xemepark/photo-selector/releases/download/beta/Photo-Selector-Intel-macOS10.15.dmg
 - Mac 上的快捷鍵用 ⌘ 取代 Ctrl：⌘O 開啟資料夾、⌘↑ 上一層、⌘A 全選、⌘R 選片分析。
 
+### 在 Windows 上安裝
+
+- 下載 Windows 10 / 11（64 位元）安裝檔，執行後依指示安裝：
+  https://github.com/xemepark/photo-selector/releases/download/beta/Photo-Selector-Windows-setup.exe
+- 安裝檔沒有數位簽章，Windows 可能顯示「Windows 已保護您的電腦」：按 **「其他資訊」→「仍要執行」**。
+- 截圖標註（Ctrl+Shift+S）使用 Windows 內建的剪取工具框選；拷貝圖片、用 Photoshop 開啟也都可以用。iCloud 下載只在 Mac 上有。
+
 ### 自動編譯
 
 `.github/workflows/build-macos.yml` 會在每次推送時，用 GitHub 的 Mac 主機編譯通用版 `.dmg`

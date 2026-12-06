@@ -270,7 +270,7 @@ jobs:
           gh release create beta "$DMG_NAME" Photo-Selector-mac-universal.dmg -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "小日子寫真館 測試版 v${APP_VERSION}" \
-            --notes "自動編譯的最新測試版 v${APP_VERSION}（${BUILD_DATE}，${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上（舊款 Intel Mac、macOS 10.15 請下載檔名有 Intel-macOS10.15 的版本）。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
+            --notes "自動編譯的最新測試版 v${APP_VERSION}（${BUILD_DATE}，${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上（舊款 Intel Mac、macOS 10.15 請下載檔名有 Intel-macOS10.15 的版本；Windows 10 / 11 請下載檔名有 Windows 的 setup.exe）。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
 
   # ---------------------------------------------------------------- 舊款 Intel Mac 版（macOS 10.15 Catalina 起）
   # 與通用版分開的安裝檔（檔名有 Intel-macOS10.15），給無法升級到 macOS 11 的舊 Intel Mac。
@@ -384,3 +384,64 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload beta "$DMG_NAME" Photo-Selector-Intel-macOS10.15.dmg --clobber -R "$GITHUB_REPOSITORY"
+
+  # ---------------------------------------------------------------- Windows 版（Windows 10 / 11，64 位元）
+  # 安裝檔（.exe，NSIS）。通用版發佈後再附加到同一個測試版 Release
+  beta-windows:
+    if: github.ref_type == 'branch'
+    needs: beta
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: windows
+
+      - name: 安裝前端套件
+        run: npm ci
+
+      - name: 版本號
+        run: |
+          BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          echo "APP_VERSION=$BASE.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y%m%d)" >> "$GITHUB_ENV"
+
+      # WebView2：Windows 10 / 11 大多已內建；沒有的話安裝時自動下載（安裝檔小很多）
+      - name: 編譯 Windows 版
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_VERSION: ${{ env.APP_VERSION }}
+        run: npx tauri build --bundles nsis --config '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}'
+
+      - name: 整理安裝檔
+        run: |
+          EXE=$(ls src-tauri/target/release/bundle/nsis/*.exe | head -1)
+          OUT="Photo-Selector-Windows-v${APP_VERSION}-${BUILD_DATE}-setup.exe"
+          cp "$EXE" "$OUT"
+          cp "$EXE" Photo-Selector-Windows-setup.exe
+          echo "EXE_NAME=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.EXE_NAME }}
+          path: ${{ env.EXE_NAME }}
+          retention-days: 30
+
+      - name: 附加到測試版下載連結
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload beta "$EXE_NAME" Photo-Selector-Windows-setup.exe --clobber -R "$GITHUB_REPOSITORY"
