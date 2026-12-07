@@ -99,7 +99,8 @@ h3 {
 
 /* ---------- grid ---------- */
 #center { position: relative; min-width: 0; min-height: 0; }
-#grid { position: absolute; top: 33px; right: 0; bottom: 0; left: 0; overflow-y: auto; outline: none; }
+/* 捲軸固定保留位置：照片剛好接近一頁時，捲軸出現 → 格子變窄 → 不用捲軸 → 捲軸消失 → 變寬 … 會一直跳動 */
+#grid { position: absolute; top: 33px; right: 0; bottom: 0; left: 0; overflow-y: scroll; outline: none; }
 #grid-spacer { position: relative; width: 100%; }
 .cell {
   position: absolute; top: 0; left: 0;
