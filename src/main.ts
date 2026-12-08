@@ -3170,7 +3170,7 @@ function showCellMenu(index: number, ev: MouseEvent) {
     ...(cloudSel ? ([["icloud", cloudSel > 1 ? `☁ 從 iCloud 下載 ${cloudSel} 個項目` : "☁ 從 iCloud 下載"], ["-", ""]] as [string, string][]) : []),
     ...(it.kind === "text" ? ([["textedit", "編輯文字…"], ["-", ""]] as [string, string][]) : []),
     ...(it.kind !== "text" && it.kind !== "video" ? ([["annotate", "標註…（加文字、箭頭、星等）"]] as [string, string][]) : []),
-    ["reveal", isMac ? "在 Finder 中顯示" : "在檔案總管中顯示"],
+    ["reveal", `${isMac ? "在 Finder 中顯示" : "在檔案總管中顯示"}${n > 1 ? `（${n} 張）` : ""}`],
     ["clip-copy", n > 1 ? `拷貝 ${n} 張` : "拷貝", isMac ? "⌘C" : "Ctrl+C"],
     ...(photoshopName && it.kind !== "text" && it.kind !== "video"
       ? ([
@@ -3233,7 +3233,11 @@ ctxMenu.addEventListener("click", (ev) => {
       () => toast(`已用 ${photoshopName ?? "Photoshop"} 開啟`),
       (e) => toast(String(e), 6000),
     );
-  } else if (a === "reveal") api.revealItem(S.session, S.focus).catch((e) => toast(`無法開啟：${e}`));
+  } else if (a === "reveal") {
+    // 選了多張：Finder 一次全部選取（依畫面順序）
+    const ids = S.selected.size > 1 && S.selected.has(S.focus) ? S.view.filter((v) => S.selected.has(v.id)).map((v) => v.id) : [S.focus];
+    (ids.length > 1 ? api.revealItems(S.session, ids) : api.revealItem(S.session, S.focus)).catch((e) => toast(`無法開啟：${e}`));
+  }
   else if (a === "rename") openRename();
   else if (a === "batch") openBatchRename();
   else if (a === "export") openExport();

@@ -1125,6 +1125,14 @@ async fn reveal_item(core: CoreState<'_>, session: u64, id: u32) -> Result<(), S
     ops::reveal(&it.display().path).map_err(|e| e.to_string())
 }
 
+/// 在 Finder 中顯示並選取多個項目（縮圖區選了多張時）
+#[tauri::command]
+async fn reveal_items(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> Result<(), String> {
+    let sess = core.session(session)?;
+    let paths: Vec<PathBuf> = ids.iter().filter_map(|&id| sess.items.get(id as usize)).map(|it| it.display().path.clone()).collect();
+    tauri::async_runtime::spawn_blocking(move || ops::reveal_many(&paths).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+}
+
 /// 在 Finder 中顯示並選取這些檔案（壓縮打包、轉存、複製完成後的提示訊息使用）
 #[tauri::command]
 async fn reveal_paths(paths: Vec<String>) -> Result<(), String> {
@@ -1662,6 +1670,7 @@ pub fn run() {
             batch_rename,
             reveal_item,
             reveal_paths,
+            reveal_items,
             resolve_path,
             list_dirs,
             list_roots,

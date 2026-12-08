@@ -193,6 +193,7 @@ export const api = {
   openInPhotoshop: (session: number, ids: number[]) => invoke<void>("open_in_photoshop", { session, ids }),
   revealItem: (session: number, id: number) => invoke<void>("reveal_item", { session, id }),
   openDir: (path: string) => invoke<void>("open_dir", { path }),
+  revealItems: (session: number, ids: number[]) => invoke<void>("reveal_items", { session, ids }),
   revealPaths: (paths: string[]) => invoke<void>("reveal_paths", { paths }),
   openWebsite: () => invoke<void>("open_website"),
   /** 開啟內建連結：website = smallday.tw、crop = 照片裁切輸出 */
