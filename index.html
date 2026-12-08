@@ -26,11 +26,11 @@
         <button id="sort-dir" title="升冪 / 降冪">↓</button>
       </label>
       <label class="tool sub-tool" title="把這個資料夾底下所有子資料夾裡的照片也一起顯示（仿 Bridge「顯示子資料夾中的項目」）"><input type="checkbox" id="recursive" /> 含子資料夾</label>
-      <label class="tool" title="縮圖大小（+ / −）"><input id="size" type="range" min="100" max="380" step="10" value="180" /></label>
       <button id="btn-edit" title="調整選取的照片：白平衡、曝光、對比、亮部、陰影等（E）">◐ 調整</button>
       <button id="btn-batch-rename" title="批次重新命名（⇧⌘R）">批次命名</button>
       <button id="btn-export" title="把選取的照片縮到指定尺寸，另存為 JPEG / TIFF / PNG（仿 Photoshop 影像處理器，⇧⌘E）">影像轉存</button>
       <button id="btn-crop" title="用瀏覽器開啟「照片裁切輸出」 https://xemepark.github.io/crop/">裁切輸出</button>
+      <button id="btn-nine" title="用瀏覽器開啟「九宮格」 https://xemepark.github.io/smallday9/">九宮格</button>
       <button id="btn-zip" title="把選取的照片壓縮打包成一個 ZIP 檔（⇧⌘K）">壓縮打包</button>
     </header>
 
@@ -101,6 +101,11 @@
       <span id="app-version" class="version"></span>
       <span class="spacer"></span>
       <span id="file-info" class="file-info"></span>
+      <div class="size-ctl" title="縮圖大小（+ / −）">
+        <button id="size-minus" class="size-btn" aria-label="縮小縮圖"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <input id="size" type="range" min="100" max="380" step="10" value="180" />
+        <button id="size-plus" class="size-btn" aria-label="放大縮圖"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      </div>
     </footer>
 
     <div id="loupe" class="overlay hidden">
@@ -116,6 +121,7 @@
       </div>
       <div id="loupe-faces"></div>
       <div id="loupe-info" class="overlay-info"></div>
+      <div id="loupe-zoom" class="loupe-zoom hidden"></div>
     </div>
 
     <div id="compare" class="overlay hidden">

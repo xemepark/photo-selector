@@ -52,13 +52,16 @@ kbd {
 
 /* ---------- toolbar ---------- */
 #toolbar {
-  /* 視窗較窄時工具列換行，路徑列不會被擠到看不見 */
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 6px;
-  padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+  /* 工具列固定一行不換行：字級隨視窗寬度縮放（12–13px），路徑列先讓出空間 */
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+  padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
+  font-size: clamp(11px, 0.8vw, 13px); overflow: hidden;
 }
+#toolbar button { padding: 4px 8px; }
+#toolbar select { padding: 3px 4px; }
 .path {
   /* 路徑列盡量拉寬；顯示不下時捲到最右邊（看得到目前資料夾名稱） */
-  flex: 1 1 420px; min-width: 260px; color: var(--muted); background: transparent; border: 1px solid transparent;
+  flex: 1 1 300px; min-width: 90px; color: var(--muted); background: transparent; border: 1px solid transparent;
   border-radius: 6px; padding: 4px 8px; user-select: text; outline: none;
 }
 .path:hover { border-color: var(--line); }
@@ -66,7 +69,17 @@ kbd {
 .tool { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; flex: none; }
 #toolbar > button { white-space: nowrap; flex: none; }
 .tool.check { cursor: pointer; }
-#size { width: 110px; accent-color: var(--accent); }
+/* 縮圖大小（右下角，仿 Bridge：− 細軌道＋空心圓 +） */
+.size-ctl { display: flex; align-items: center; gap: 6px; flex: none; margin-left: 8px; }
+.size-btn { background: none; border: none; padding: 2px 4px; color: #c8c8cc; display: flex; align-items: center; }
+.size-btn:hover { color: #fff; }
+#size { -webkit-appearance: none; appearance: none; width: 130px; height: 14px; background: transparent; margin: 0; cursor: pointer; }
+#size::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #5a5a60; }
+#size::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5.5px;
+  border-radius: 50%; background: #3a3a3e; border: 2px solid #d4d4d8; box-sizing: border-box;
+}
+#size:hover::-webkit-slider-thumb { border-color: #fff; }
 
 /* ---------- layout ---------- */
 #layout { flex: 1; display: grid; grid-template-columns: var(--side-w, 240px) 5px 1fr; min-height: 0; }
@@ -157,8 +170,13 @@ h3 {
 .overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #0c0c0e; z-index: 10; display: flex; flex-direction: column; }
 .stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 0; }
 .stage img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
-.stage.zoom { overflow: auto; display: block; }
-.stage.zoom img { width: auto; height: auto; max-width: none; max-height: none; cursor: zoom-out; display: block; margin: auto; }
+.stage.zoom { position: relative; display: block; overflow: hidden; }
+.stage.zoom img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; object-fit: fill; transform-origin: 0 0; cursor: grab; }
+.stage.zoom.panning img { cursor: grabbing; }
+.loupe-zoom {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 3;
+  background: #000b; color: #fff; padding: 6px 14px; border-radius: 8px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
 .overlay-info {
   position: absolute; top: 12px; left: 16px; background: #000a; padding: 6px 10px; border-radius: 6px;
   font-size: 12px; display: flex; gap: 12px; align-items: center; pointer-events: none;

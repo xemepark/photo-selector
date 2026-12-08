@@ -1088,6 +1088,8 @@ async fn batch_rename(
 pub const WEBSITE: &str = "https://smallday.tw";
 /// 照片裁切輸出（線上工具）
 pub const CROP_TOOL: &str = "https://xemepark.github.io/crop/";
+/// 九宮格（網頁版）
+const NINE_TOOL: &str = "https://xemepark.github.io/smallday9/";
 
 /// 開啟內建的外部連結。只接受固定的名稱，不接受任意網址
 #[tauri::command]
@@ -1095,6 +1097,7 @@ fn open_link(name: String) -> Result<(), String> {
     let url = match name.as_str() {
         "website" => WEBSITE,
         "crop" => CROP_TOOL,
+        "nine" => NINE_TOOL,
         _ => return Err("未知的連結".into()),
     };
     ops::open_url(url).map_err(|e| e.to_string())

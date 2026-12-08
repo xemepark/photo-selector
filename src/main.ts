@@ -1771,8 +1771,7 @@ function openLoupe() {
 
 function closeLoupe() {
   S.loupe = false;
-  S.zoom = false;
-  stage.classList.remove("zoom");
+  resetZoom();
   loupe.classList.add("hidden");
   chain = null;
   hideLoupeText();
@@ -1880,8 +1879,7 @@ loupeText.addEventListener("dblclick", () => {
 
 function showLoupe() {
   if (S.focus === null) return;
-  S.zoom = false;
-  stage.classList.remove("zoom");
+  resetZoom();
   faceLayer.innerHTML = "";
   const kind = S.items[S.focus]?.kind;
   if (kind !== "video") hideLoupeVideo();
@@ -1955,30 +1953,179 @@ function renderLoupeInfo() {
       .join(" · ")}</span>`;
 }
 
-function toggleZoom(ev?: MouseEvent) {
-  if (S.focus === null || S.items[S.focus]?.kind === "text" || S.items[S.focus]?.kind === "video") return;
-  S.zoom = !S.zoom;
-  chain = null;
-  faceLayer.innerHTML = "";
-  if (!S.zoom) {
-    stage.classList.remove("zoom");
-    setImg(loupeImg, url.preview(S.session, S.focus));
-    return;
-  }
-  // 以點擊位置為中心放大到 100%
-  const r = contentRect(loupeImg);
-  const fx = ev ? (ev.clientX - r.left) / r.width : 0.5;
-  const fy = ev ? (ev.clientY - r.top) / r.height : 0.5;
-  stage.classList.add("zoom");
-  setImg(loupeImg, url.full(S.session, S.focus));
-  loupeImg.onload = () => {
-    loupeImg.onload = null;
-    if (!S.zoom) return;
-    stage.scrollLeft = loupeImg.naturalWidth * fx - stage.clientWidth / 2;
-    stage.scrollTop = loupeImg.naturalHeight * fy - stage.clientHeight / 2;
-  };
+// ---- 全螢幕預覽的放大 / 縮小 / 拖移
+// z = 相對「整張放進畫面」的倍數（1 = 符合畫面）；照片用 CSS 寬高 + 位移顯示，
+// 放大到超過預覽圖的解析度時改載入原圖（寬高不變，換圖不會跳動）
+const Z = { z: 1, tx: 0, ty: 0, fitW: 1, fitH: 1, full: false };
+const zoomBadge = $("loupe-zoom");
+let zoomBadgeTimer = 0;
+
+function canZoom() {
+  const k = S.focus === null ? null : S.items[S.focus]?.kind;
+  return S.loupe && k !== null && k !== "text" && k !== "video";
 }
-loupeImg.addEventListener("click", (ev) => toggleZoom(ev));
+
+function fitDims(): [number, number] {
+  const nw = loupeImg.naturalWidth || 3;
+  const nh = loupeImg.naturalHeight || 2;
+  const s = Math.min(stage.clientWidth / nw, stage.clientHeight / nh);
+  return [nw * s, nh * s];
+}
+
+/** 原圖的寬（像素）：用 EXIF 寬高，配合目前照片的方向；沒有就估 2.5 倍 */
+function fullWidthPx(fitW: number): number {
+  const m = S.focus === null ? undefined : S.meta.get(S.focus);
+  const nw = loupeImg.naturalWidth || 3;
+  const nh = loupeImg.naturalHeight || 2;
+  if (m?.width && m?.height) return nw >= nh === m.width >= m.height ? m.width : m.height;
+  return fitW * 2.5;
+}
+
+function zoomMax() {
+  return Math.max(4, (fullWidthPx(Z.fitW) / Z.fitW) * 4);
+}
+
+function applyZoom() {
+  const W = Z.fitW * Z.z;
+  const H = Z.fitH * Z.z;
+  const SW = stage.clientWidth;
+  const SH = stage.clientHeight;
+  Z.tx = W <= SW ? (SW - W) / 2 : Math.min(0, Math.max(SW - W, Z.tx));
+  Z.ty = H <= SH ? (SH - H) / 2 : Math.min(0, Math.max(SH - H, Z.ty));
+  loupeImg.style.width = `${W}px`;
+  loupeImg.style.height = `${H}px`;
+  loupeImg.style.transform = `translate(${Z.tx}px, ${Z.ty}px)`;
+  if (!Z.full && S.focus !== null && W > (loupeImg.naturalWidth || 0) * 1.05) {
+    Z.full = true;
+    setImg(loupeImg, url.full(S.session, S.focus));
+  }
+  const pct = Math.round(((Z.fitW * Z.z) / fullWidthPx(Z.fitW)) * 100);
+  zoomBadge.textContent = `${pct}%`;
+  zoomBadge.classList.remove("hidden");
+  clearTimeout(zoomBadgeTimer);
+  zoomBadgeTimer = window.setTimeout(() => zoomBadge.classList.add("hidden"), 1200);
+}
+
+/** 縮放到 z 倍，(px, py) = 不動的點（畫面座標，預設中央） */
+function setZoom(z: number, px?: number, py?: number) {
+  if (!canZoom()) return;
+  const SW = stage.clientWidth;
+  const SH = stage.clientHeight;
+  if (!S.zoom) {
+    const [fw, fh] = fitDims();
+    Object.assign(Z, { z: 1, fitW: fw, fitH: fh, tx: (SW - fw) / 2, ty: (SH - fh) / 2, full: false });
+  }
+  z = Math.min(zoomMax(), z);
+  if (z <= 1.001) return exitZoom();
+  if (!S.zoom) {
+    S.zoom = true;
+    chain = null;
+    faceLayer.innerHTML = "";
+    stage.classList.add("zoom");
+  }
+  const cx = px ?? SW / 2;
+  const cy = py ?? SH / 2;
+  Z.tx = cx - (cx - Z.tx) * (z / Z.z);
+  Z.ty = cy - (cy - Z.ty) * (z / Z.z);
+  Z.z = z;
+  applyZoom();
+}
+
+/** 只清掉放大的樣式（換照片、關閉時） */
+function resetZoom() {
+  S.zoom = false;
+  stage.classList.remove("zoom");
+  loupeImg.style.width = "";
+  loupeImg.style.height = "";
+  loupeImg.style.transform = "";
+  zoomBadge.classList.add("hidden");
+}
+
+/** 回到符合畫面 */
+function exitZoom() {
+  if (!S.zoom) return;
+  const wasFull = Z.full;
+  resetZoom();
+  if (wasFull && S.focus !== null) setImg(loupeImg, url.preview(S.session, S.focus));
+  renderFaces();
+}
+
+function zoomStep(dir: 1 | -1) {
+  setZoom((S.zoom ? Z.z : 1) * (dir > 0 ? 1.25 : 0.8));
+}
+
+/** Z 鍵 / 點一下：符合畫面 ↔ 100%（以點的位置為中心） */
+function toggleZoom(px?: number, py?: number) {
+  if (S.zoom) return exitZoom();
+  if (!canZoom()) return;
+  const [fw] = fitDims();
+  setZoom(Math.max(1.5, fullWidthPx(fw) / fw), px, py);
+}
+
+{
+  // 按住左鍵拖移；沒有移動就當成點一下（切換 100% / 符合畫面）
+  let drag: { x: number; y: number; tx: number; ty: number; moved: boolean } | null = null;
+  stage.addEventListener("mousedown", (ev) => {
+    if (ev.button !== 0 || !canZoom()) return;
+    ev.preventDefault();
+    drag = { x: ev.clientX, y: ev.clientY, tx: Z.tx, ty: Z.ty, moved: false };
+    if (S.zoom) stage.classList.add("panning");
+  });
+  window.addEventListener("mousemove", (ev) => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x;
+    const dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    if (!S.zoom) return;
+    Z.tx = drag.tx + dx;
+    Z.ty = drag.ty + dy;
+    applyZoom();
+  });
+  window.addEventListener("mouseup", (ev) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    stage.classList.remove("panning");
+    if (d.moved) return;
+    // 沒放大時只在照片上點才放大（點旁邊空白不動）
+    if (!S.zoom) {
+      const r = contentRect(loupeImg);
+      if (ev.clientX < r.left || ev.clientX > r.left + r.width || ev.clientY < r.top || ev.clientY > r.top + r.height) return;
+    }
+    const sr = stage.getBoundingClientRect();
+    toggleZoom(ev.clientX - sr.left, ev.clientY - sr.top);
+  });
+  // 觸控板：雙指開合縮放、雙指滑動拖移；滑鼠滾輪：縮放
+  stage.addEventListener(
+    "wheel",
+    (ev) => {
+      if (!canZoom()) return;
+      const sr = stage.getBoundingClientRect();
+      const px = ev.clientX - sr.left;
+      const py = ev.clientY - sr.top;
+      const mouseWheel = ev.deltaMode !== 0 || (ev.deltaX === 0 && Math.abs(ev.deltaY) >= 50 && Number.isInteger(ev.deltaY));
+      if (ev.ctrlKey || mouseWheel) {
+        ev.preventDefault();
+        const f = ev.ctrlKey ? Math.exp(-ev.deltaY * 0.01) : ev.deltaY < 0 ? 1.25 : 0.8;
+        setZoom((S.zoom ? Z.z : 1) * f, px, py);
+      } else if (S.zoom) {
+        ev.preventDefault();
+        Z.tx -= ev.deltaX;
+        Z.ty -= ev.deltaY;
+        applyZoom();
+      }
+    },
+    { passive: false },
+  );
+  window.addEventListener("resize", () => {
+    if (!S.zoom) return;
+    const [fw, fh] = fitDims();
+    Z.fitW = fw;
+    Z.fitH = fh;
+    applyZoom();
+  });
+}
 
 // ---------------------------------------------------------------- compare
 
@@ -2087,6 +2234,8 @@ sizeInput.addEventListener("input", () => {
   grid.setSize(Number(sizeInput.value));
   store("thumbSize", Number(sizeInput.value));
 });
+$("size-minus").addEventListener("click", () => bumpSize(-20));
+$("size-plus").addEventListener("click", () => bumpSize(20));
 function bumpSize(d: number) {
   sizeInput.value = String(Math.max(100, Math.min(380, Number(sizeInput.value) + d)));
   sizeInput.dispatchEvent(new Event("input"));
@@ -2458,6 +2607,8 @@ document.addEventListener("keydown", (ev) => {
     else if (k === "ArrowRight" || k === "ArrowDown") moveFocus(1);
     else if (k === "ArrowLeft" || k === "ArrowUp") moveFocus(-1);
     else if (k.toLowerCase() === "z") toggleZoom();
+    else if ((k === "+" || k === "=") && !mod) zoomStep(1);
+    else if ((k === "-" || k === "_") && !mod) zoomStep(-1);
     else if (k.toLowerCase() === "e" && !mod) openEditor();
     else if ((k === "[" || k === "]") && !mod) void rotateTargets(k === "]");
     else if (k.toLowerCase() === "f") {
@@ -3631,6 +3782,7 @@ $("label-save").addEventListener("click", () => {
 
 $("brand").addEventListener("click", () => api.openWebsite().catch((e) => toast(`無法開啟網站：${e}`)));
 $("btn-crop").addEventListener("click", () => api.openLink("crop").catch((e) => toast(`無法開啟「照片裁切輸出」：${e}`)));
+$("btn-nine").addEventListener("click", () => api.openLink("nine").catch((e) => toast(`無法開啟「九宮格」：${e}`)));
 {
   const inp = $<HTMLInputElement>("toast-seconds");
   inp.value = String(toastSeconds());
