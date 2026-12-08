@@ -467,9 +467,16 @@ pub fn reveal_many(paths: &[PathBuf]) -> io::Result<()> {
     let Some(first) = paths.first() else { return Err(io::Error::other("找不到檔案")) };
     #[cfg(target_os = "macos")]
     {
-        // open -R 可以一次給多個檔案：Finder 打開所在的資料夾並全部選取
-        let status = std::process::Command::new("open").arg("-R").args(&paths).status()?;
-        return if status.success() { Ok(()) } else { reveal(first) };
+        if paths.len() == 1 {
+            return reveal(first);
+        }
+        // open -R 只會選取其中一個；改用系統的 NSWorkspace（與 Finder「顯示原始項目」相同），
+        // 一次選取全部，不需要「控制 Finder」的權限
+        let js = "function run(argv){ObjC.import('AppKit');var a=[];\
+for(var i=0;i<argv.length;i++)a.push($.NSURL.fileURLWithPath(argv[i]));\
+$.NSWorkspace.sharedWorkspace.activateFileViewerSelectingURLs($(a));return 'ok';}";
+        let ok = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).args(&paths).status().is_ok_and(|s| s.success());
+        return if ok { Ok(()) } else { reveal(first) };
     }
     #[allow(unreachable_code)]
     reveal(first)
