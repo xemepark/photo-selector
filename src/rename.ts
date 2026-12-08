@@ -174,7 +174,7 @@ export interface RenameHost {
   viewCount(): number;
   meta(id: number): Meta | undefined;
   run(entries: { id: number; stem: string }[], s: RenameSettings): Promise<TransferResult>;
-  done(s: RenameSettings, firstNewName: string | null): void;
+  done(s: RenameSettings, firstNewName: string | null, files?: string[]): void;
 }
 
 function storage<T>(key: string, fallback: T): T {
@@ -472,11 +472,11 @@ export class BatchRename {
           `<p class="br-warn">${r.done ? `已完成 ${r.done} 張，` : ""}以下項目無法處理${r.done ? "" : "（沒有任何檔案被更動）"}：</p><ul>` +
           r.failed.slice(0, 30).map((f) => `<li>${esc(f)}</li>`).join("") +
           `</ul>`;
-        if (r.done) this.host.done(this.s, null);
+        if (r.done) this.host.done(this.s, null, r.files);
       } else {
         errBox.innerHTML = "";
         this.close();
-        this.host.done(this.s, plan[0].stem);
+        this.host.done(this.s, plan[0].stem, r.files);
       }
     } catch (e) {
       errBox.innerHTML = `<p class="br-warn">${esc(String(e))}</p>`;

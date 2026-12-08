@@ -837,6 +837,7 @@ async fn clipboard_paste(dest: String, apply_edits: Option<bool>) -> Result<ops:
                 let d = ops::copy_plain(&dirs, &dest);
                 r.done += d.done;
                 r.failed.extend(d.failed);
+                r.files.extend(d.files);
             }
             return Ok(r);
         }
@@ -934,6 +935,7 @@ async fn export_images(
                         if let Some(d) = p.parent() {
                             dirs.insert(d.to_string_lossy().into_owned());
                         }
+                        res.files.push(p.to_string_lossy().into_owned());
                     }
                 }
                 Err(e) => res.failed.push(e),
@@ -1032,7 +1034,7 @@ async fn make_zip(
             let _ = app.emit("zip-progress", ZipProgress { done, total });
         })
         .map_err(|e| format!("{e:#}"))?;
-        Ok(ops::TransferResult { done: r.done, failed: r.failed })
+        Ok(ops::TransferResult { done: r.done, failed: r.failed, files: vec![] })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1121,6 +1123,13 @@ async fn reveal_item(core: CoreState<'_>, session: u64, id: u32) -> Result<(), S
     let sess = core.session(session)?;
     let it = sess.items.get(id as usize).ok_or("找不到項目")?;
     ops::reveal(&it.display().path).map_err(|e| e.to_string())
+}
+
+/// 在 Finder 中顯示並選取這些檔案（壓縮打包、轉存、複製完成後的提示訊息使用）
+#[tauri::command]
+async fn reveal_paths(paths: Vec<String>) -> Result<(), String> {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || ops::reveal_many(&paths).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
 /// 用系統預設的程式開啟（影片在這裡無法播放時，改用 QuickTime Player 等）
@@ -1652,6 +1661,7 @@ pub fn run() {
             open_link,
             batch_rename,
             reveal_item,
+            reveal_paths,
             resolve_path,
             list_dirs,
             list_roots,

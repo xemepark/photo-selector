@@ -86,6 +86,8 @@ pub struct ExportResult {
     pub failed: Vec<String>,
     /// 輸出的資料夾（給「在 Finder 中打開」用）
     pub dirs: Vec<String>,
+    /// 輸出的檔案（給「在 Finder 中顯示」選取用）
+    pub files: Vec<String>,
 }
 
 /// Photoshop 品質 0–12 → JPEG 品質 1–100

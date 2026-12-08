@@ -215,6 +215,15 @@ function openDirAction(dir: string) {
   };
 }
 
+/** 「在 Finder 中顯示」：打開資料夾並選取這些檔案；沒有檔案時只打開資料夾 */
+function revealAction(files: string[] | undefined, dir: string) {
+  if (!files?.length) return openDirAction(dir);
+  return {
+    label: IS_MAC_UI ? "在 Finder 中顯示" : "在檔案總管中顯示",
+    run: () => api.revealPaths(files).catch(() => api.openDir(dir).catch((e) => toast(`無法開啟資料夾：${e}`))),
+  };
+}
+
 function folderName(p: string) {
   return p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 }
@@ -2206,7 +2215,7 @@ async function transferIds(ids: number[], dest: string, mode: "copy" | "move", c
     const r = await api.transfer(S.session, ids, dest, mode, transferBake.checked);
     notify(
       `${mode === "copy" ? "已複製" : "已移動"} ${r.done} 個項目到「${folderName(dest)}」${r.failed.length ? `，${r.failed.length} 個檔案失敗` : ""}`,
-      r.done ? openDirAction(dest) : undefined,
+      r.done ? revealAction(r.files, dest) : undefined,
     );
     if (r.failed.length) console.warn(r.failed);
     if (mode === "move") {
@@ -3520,13 +3529,13 @@ const batchRename = new BatchRename($("batch-rename"), {
   viewCount: () => S.view.length,
   meta: (id) => S.meta.get(id),
   run: (entries, s) => api.batchRename(S.session, entries, s.dest, s.dest === "rename" ? null : s.destDir, s.preserve, renameBake.checked),
-  done: async (s, firstNewName) => {
+  done: async (s, firstNewName, files) => {
     if (s.dest === "copy") {
-      notify(`已重新命名並拷貝到「${folderName(s.destDir)}」`, openDirAction(s.destDir));
+      notify(`已重新命名並拷貝到「${folderName(s.destDir)}」`, revealAction(files, s.destDir));
       return;
     }
     await reloadFolder(s.dest === "rename" ? firstNewName : null);
-    if (s.dest === "move") notify(`已重新命名並移到「${folderName(s.destDir)}」`, openDirAction(s.destDir));
+    if (s.dest === "move") notify(`已重新命名並移到「${folderName(s.destDir)}」`, revealAction(files, s.destDir));
     else toast("重新命名完成");
   },
 });
@@ -3671,7 +3680,7 @@ async function makeZip() {
     const parent = dest.replace(/[\\/][^\\/]*$/, "");
     notify(
       `已打包 ${r.done} 張到「${fileName(dest)}」${r.failed.length ? `，${r.failed.length} 張失敗` : ""}`,
-      openDirAction(parent),
+      revealAction([dest], parent),
       r.failed.length ? 10000 : undefined,
     );
     if (r.failed.length) console.warn(r.failed);
@@ -3695,7 +3704,7 @@ const exporter = new Exporter($("export-dialog"), {
     const more = r.dirs.length > 1 ? `（共 ${r.dirs.length} 個資料夾）` : dir ? `到「${folderName(dir)}」` : "";
     notify(
       `已轉存 ${r.done} 張${more}${r.failed.length ? `，${r.failed.length} 張失敗` : ""}`,
-      dir ? openDirAction(dir) : undefined,
+      dir ? revealAction(r.dirs.length === 1 ? r.files : undefined, dir) : undefined,
       r.failed.length ? Math.max(8000, toastSeconds() * 1000) : undefined,
     );
     if (r.failed.length) {

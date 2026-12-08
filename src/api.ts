@@ -79,6 +79,8 @@ export interface OpenResult {
 export interface TransferResult {
   done: number;
   failed: string[];
+  /** 產生的檔案（在 Finder 中選取用） */
+  files?: string[];
 }
 
 export interface FileInfo {
@@ -105,6 +107,7 @@ export interface ExportResult {
   done: number;
   failed: string[];
   dirs: string[];
+  files?: string[];
 }
 
 // Linux / macOS：img://localhost/   Windows：http://img.localhost/
@@ -190,6 +193,7 @@ export const api = {
   openInPhotoshop: (session: number, ids: number[]) => invoke<void>("open_in_photoshop", { session, ids }),
   revealItem: (session: number, id: number) => invoke<void>("reveal_item", { session, id }),
   openDir: (path: string) => invoke<void>("open_dir", { path }),
+  revealPaths: (paths: string[]) => invoke<void>("reveal_paths", { paths }),
   openWebsite: () => invoke<void>("open_website"),
   /** 開啟內建連結：website = smallday.tw、crop = 照片裁切輸出 */
   openLink: (name: "website" | "crop" | "nine") => invoke<void>("open_link", { name }),

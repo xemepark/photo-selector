@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub struct TransferResult {
     pub done: usize,
     pub failed: Vec<String>,
+    /// 產生的檔案（給「在 Finder 中顯示」選取用）
+    pub files: Vec<String>,
 }
 
 /// 文字檔的附屬檔（notes.txt.xmp）：回傳它所屬檔案在 files 裡的位置
@@ -190,6 +192,9 @@ pub fn transfer_ex(items: &[&Item], dest: &Path, mv: bool, bake: bool, dup: bool
         }
         if ok {
             res.done += 1;
+            if let Some((_, dst)) = files.iter().zip(&targets).find(|(s, _)| **s == disp) {
+                res.files.push(dst.to_string_lossy().into_owned());
+            }
         }
     }
     res
@@ -199,6 +204,7 @@ pub fn transfer_ex(items: &[&Item], dest: &Path, mv: bool, bake: bool, dup: bool
 pub fn copy_plain(paths: &[PathBuf], dest: &Path) -> TransferResult {
     let mut res = TransferResult::default();
     for p in paths {
+        let mut last: Option<PathBuf> = None;
         let r = if p.is_dir() {
             let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let mut dst = dest.join(&name);
@@ -210,14 +216,19 @@ pub fn copy_plain(paths: &[PathBuf], dest: &Path) -> TransferResult {
             if dest.starts_with(p) {
                 Err(io::Error::other("不能把資料夾貼到它自己裡面"))
             } else {
-                copy_dir(p, &dst)
+                copy_dir(p, &dst).map(|_| last = Some(dst))
             }
         } else {
             let dst = target_names(std::slice::from_ref(p), dest).remove(0);
-            copy_preserving(p, &dst)
+            copy_preserving(p, &dst).map(|_| last = Some(dst))
         };
         match r {
-            Ok(()) => res.done += 1,
+            Ok(()) => {
+                res.done += 1;
+                if let Some(d) = last.take() {
+                    res.files.push(d.to_string_lossy().into_owned());
+                }
+            }
             Err(e) => res.failed.push(format!("{}：{e}", p.display())),
         }
     }
@@ -440,11 +451,28 @@ pub fn batch_rename(
                 }
                 if ok {
                     res.done += 1;
+                    if let Some((_, d)) = pairs.iter().find(|(s, _)| *s == disp) {
+                        res.files.push(d.to_string_lossy().into_owned());
+                    }
                 }
             }
         }
     }
     res
+}
+
+/// 在 Finder 中顯示並選取多個檔案（Windows：選取第一個）
+pub fn reveal_many(paths: &[PathBuf]) -> io::Result<()> {
+    let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.exists()).take(300).collect();
+    let Some(first) = paths.first() else { return Err(io::Error::other("找不到檔案")) };
+    #[cfg(target_os = "macos")]
+    {
+        // open -R 可以一次給多個檔案：Finder 打開所在的資料夾並全部選取
+        let status = std::process::Command::new("open").arg("-R").args(&paths).status()?;
+        return if status.success() { Ok(()) } else { reveal(first) };
+    }
+    #[allow(unreachable_code)]
+    reveal(first)
 }
 
 /// 在 Finder（Windows：檔案總管）中顯示並選取檔案
