@@ -420,11 +420,15 @@ function sortValueCustom(it: Item): number {
 
 /** 拖放座標下的照片格子與要插入的位置（格子左半 = 插在它前面，右半 = 後面）；不在照片上回傳 null */
 function insertAt(pos: { x: number; y: number } | undefined): { cell: HTMLElement; target: number; after: boolean } | null {
-  const el = elementAtDrop(pos);
+  if (!pos) return null;
+  return insertAtEl(elementAtDrop(pos), IS_MAC_UI ? pos.x : pos.x / (window.devicePixelRatio || 1));
+}
+
+/** 同上，用網頁座標（元素、x） */
+function insertAtEl(el: Element | null, x: number): { cell: HTMLElement; target: number; after: boolean } | null {
   const cell = el?.closest<HTMLElement>(".cell:not(.folder-cell)");
-  if (!cell || !pos) return null;
+  if (!cell) return null;
   const r = cell.getBoundingClientRect();
-  const x = IS_MAC_UI ? pos.x : pos.x / (window.devicePixelRatio || 1);
   const after = x > r.left + r.width / 2;
   return { cell, target: Number(cell.dataset.index) + (after ? 1 : 0), after };
 }
@@ -1459,6 +1463,8 @@ async function onCellDrag(index: number) {
   if (!S.selected.has(id)) setFocus(id, false);
   const ids = S.view.filter((it) => S.selected.has(it.id)).map((it) => it.id);
   if (!ids.length) return;
+  // Windows / Linux：視窗內的拖移（排序、拖到分頁或子資料夾）自己處理；拖出視窗時才交給系統拖曳
+  if (!IS_MAC_UI && !(await innerDrag(ids))) return;
   dragging = true;
   dragIds = ids;
   try {
@@ -1475,6 +1481,70 @@ async function onCellDrag(index: number) {
   } finally {
     dragging = false;
   }
+}
+
+/**
+ * 視窗內拖移（Windows 的系統拖曳放回自己視窗時收不到正確的放下事件）：
+ * 跟著滑鼠顯示插入位置 / 反白分頁、子資料夾；在視窗內放開就直接處理。
+ * 滑鼠拖出視窗（要拖到檔案總管、LINE…）時回傳 true，改由系統拖曳接手
+ */
+function innerDrag(ids: number[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    const ghost = document.createElement("div");
+    ghost.className = "inner-drag-ghost";
+    ghost.textContent = ids.length > 1 ? `${ids.length} 張` : "1 張";
+    document.body.appendChild(ghost);
+    document.body.classList.add("inner-dragging");
+    const hit = (ev: MouseEvent) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const t = tabs.length > 1 ? el?.closest<HTMLElement>("#tabbar [data-tab]") : null;
+      const ti = t ? Number(t.dataset.tab) : -1;
+      const fc = ti < 0 ? (el?.closest<HTMLElement>(".folder-cell[data-path]") ?? null) : null;
+      const ins = ti < 0 && !fc && !editor.isOpen ? insertAtEl(el, ev.clientX) : null;
+      return { ti, fc, ins };
+    };
+    const clear = () => {
+      markDropTab(-1);
+      markDropFolder(null);
+      markInsert(null);
+    };
+    const finish = (out: boolean) => {
+      window.removeEventListener("mousemove", move, true);
+      window.removeEventListener("mouseup", up, true);
+      document.removeEventListener("keydown", key, true);
+      ghost.remove();
+      document.body.classList.remove("inner-dragging");
+      clear();
+      resolve(out);
+    };
+    const move = (ev: MouseEvent) => {
+      if ((ev.buttons & 1) === 0) return up(ev);
+      const outside = ev.clientX <= 1 || ev.clientY <= 1 || ev.clientX >= window.innerWidth - 2 || ev.clientY >= window.innerHeight - 2;
+      if (outside) return finish(true);
+      ghost.style.left = `${ev.clientX + 14}px`;
+      ghost.style.top = `${ev.clientY + 12}px`;
+      const h = hit(ev);
+      markDropTab(h.ti);
+      markDropFolder(h.fc);
+      markInsert(h.ins);
+    };
+    const up = (ev: MouseEvent) => {
+      const h = hit(ev);
+      finish(false);
+      if (h.ti >= 0) dropOnTab(h.ti, ids);
+      else if (h.fc) dropOnFolder(h.fc, ids);
+      else if (h.ins) void reorderTo(h.ins.target, ids);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+    window.addEventListener("mousemove", move, true);
+    window.addEventListener("mouseup", up, true);
+    document.addEventListener("keydown", key, true);
+  });
 }
 
 function moveFocus(delta: number, extend = false) {
