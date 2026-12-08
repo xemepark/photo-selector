@@ -22,6 +22,8 @@ interface Settings {
   toSrgb: boolean;
   embedIcc: boolean;
   copyright: string;
+  /** 已把舊預設 2400 換成 6000 */
+  size6000?: boolean;
 }
 
 const FORMATS: { key: ExportFormat; label: string }[] = [
@@ -30,7 +32,7 @@ const FORMATS: { key: ExportFormat; label: string }[] = [
   { key: "png", label: "PNG" },
 ];
 
-const fmtDefault = (on: boolean): FmtSettings => ({ on, resize: false, w: 2400, h: 2400, quality: 12, lzw: true });
+const fmtDefault = (on: boolean): FmtSettings => ({ on, resize: false, w: 6000, h: 6000, quality: 12, lzw: true });
 
 function defaults(): Settings {
   return {
@@ -42,6 +44,7 @@ function defaults(): Settings {
     toSrgb: true,
     embedIcc: true,
     copyright: "",
+    size6000: true,
   };
 }
 
@@ -49,8 +52,14 @@ function load(): Settings {
   const d = defaults();
   try {
     const v = JSON.parse(localStorage.getItem("exportSettings") ?? "null");
-    if (v && typeof v === "object")
+    if (v && typeof v === "object") {
+      // 舊版的預設 2400 × 2400 改成新的預設 6000 × 6000（只換一次；之後自己改的數字會保留）
+      if (!v.size6000) {
+        for (const k of ["jpeg", "tiff", "png"]) if (v[k]?.w === 2400 && v[k]?.h === 2400) Object.assign(v[k], { w: 6000, h: 6000 });
+        v.size6000 = true;
+      }
       return { ...d, ...v, jpeg: { ...d.jpeg, ...v.jpeg }, tiff: { ...d.tiff, ...v.tiff }, png: { ...d.png, ...v.png } };
+    }
   } catch {
     /* ignore */
   }
@@ -160,7 +169,7 @@ export class Exporter {
       <div class="ex-sec">
         <h3><b>3</b> 檔案類型</h3>
         ${FORMATS.map(fmt).join("")}
-        <p class="muted small">寬、高都填 2400 ＝ 長邊 2400（直幅、橫幅都適用）；只填一邊、另一邊填 0 ＝ 只限制那一邊。比原圖大時不會放大。</p>
+        <p class="muted small">寬、高都填 6000 ＝ 長邊 6000（直幅、橫幅都適用）；只填一邊、另一邊填 0 ＝ 只限制那一邊。比原圖大時不會放大。</p>
       </div>
       <div class="ex-sec">
         <h3><b>4</b> 偏好設定</h3>
