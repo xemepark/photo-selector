@@ -3843,7 +3843,7 @@ setSideWidth(storage("sideWidth", SIDE_DEFAULT));
   applyMacLabels();
   api
     .appVersion()
-    .then((v) => ($("app-version").textContent = `版本 ${v}`))
+    .then((v) => ($("app-version").textContent = v))
     .catch(() => {});
   const recent = storage<string[]>("recent", []);
   $("recent").innerHTML = recent.map((p) => `<li data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(p)}</li>`).join("");

@@ -1499,11 +1499,15 @@ fn allow_audio(app: AppHandle, paths: Vec<String>) -> AllowAudioResult {
     res
 }
 
-/// 版本字串，例如「0.1.93 (b57cba3)」；CI 編譯時帶入版本號（與安裝檔檔名相同）與 commit 編號，方便確認裝的是哪一版
+/// 版本字串，例如「Ver.20261208-153045」（CI 編譯的時間，台灣時間，與安裝檔檔名相同）；自己編譯的是「Ver.dev」
 fn version_string() -> String {
-    let sha = option_env!("BUILD_SHA").map(|s| &s[..s.len().min(7)]).unwrap_or("dev");
-    let ver = option_env!("BUILD_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
-    format!("{ver} ({sha})")
+    match option_env!("BUILD_STAMP").filter(|v| !v.is_empty()) {
+        Some(stamp) => format!("Ver.{stamp}"),
+        None => {
+            let ver = option_env!("BUILD_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+            format!("Ver.dev ({ver})")
+        }
+    }
 }
 
 #[tauri::command]

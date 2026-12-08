@@ -160,6 +160,8 @@ jobs:
   # ---------------------------------------------------------------- 測試版（分支推送）
   beta:
     if: github.ref_type == 'branch'
+    outputs:
+      stamp: ${{ steps.ver.outputs.stamp }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -183,11 +185,16 @@ jobs:
         run: npm ci
 
       # 版本號 = 0.1.<第幾次編譯>（每次推送加一），軟體左下角與安裝檔檔名使用同一個號碼
+      # 版本 = Ver.年月日-時分秒（台灣時間，這次編譯開始的時間）；三個安裝檔與軟體左下角使用同一個
       - name: 版本號
+        id: ver
         run: |
           BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
           echo "APP_VERSION=$BASE.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y%m%d)" >> "$GITHUB_ENV"
+          STAMP=$(TZ=Asia/Taipei date +%Y%m%d-%H%M%S)
+          echo "BUILD_STAMP=$STAMP" >> "$GITHUB_ENV"
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
 
       # 沒有 Apple 開發者憑證時，用自製憑證（Secret：MAC_SIGN_P12）簽署：
       # 每一版的簽章身分相同，macOS 的螢幕錄影等權限更新後不用重新設定（ad-hoc 簽署每版都不同）
@@ -225,6 +232,7 @@ jobs:
         env:
           BUILD_SHA: ${{ github.sha }}
           BUILD_VERSION: ${{ env.APP_VERSION }}
+          BUILD_STAMP: ${{ env.BUILD_STAMP }}
         run: npx tauri build --target universal-apple-darwin --bundles app,dmg
 
       - name: 整理安裝檔
@@ -245,7 +253,7 @@ jobs:
             fi
             codesign -dv "$DMG" 2>&1 | head -1 || true
           fi
-          OUT="Photo-Selector-v${APP_VERSION}-${BUILD_DATE}.dmg"
+          OUT="Photo-Selector-Ver.${BUILD_STAMP}.dmg"
           cp "$DMG" "$OUT"
           # 固定檔名的複本：舊的下載連結（使用手冊、安裝說明）一樣能下載到最新版
           cp "$DMG" Photo-Selector-mac-universal.dmg
@@ -269,8 +277,8 @@ jobs:
           sleep 5
           gh release create beta "$DMG_NAME" Photo-Selector-mac-universal.dmg -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
-            --title "小日子寫真館 測試版 v${APP_VERSION}" \
-            --notes "自動編譯的最新測試版 v${APP_VERSION}（${BUILD_DATE}，${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上（舊款 Intel Mac、macOS 10.15 請下載檔名有 Intel-macOS10.15 的版本；Windows 10 / 11 請下載檔名有 Windows 的 setup.exe）。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
+            --title "小日子寫真館 測試版 Ver.${BUILD_STAMP}" \
+            --notes "自動編譯的最新測試版 Ver.${BUILD_STAMP}（${GITHUB_SHA::7}，分支 ${GITHUB_REF_NAME}）。Apple Silicon + Intel 通用版，macOS 11 以上（舊款 Intel Mac、macOS 10.15 請下載檔名有 Intel-macOS10.15 的版本；Windows 10 / 11 請下載檔名有 Windows 的 setup.exe）。尚未經 Apple 公證，第一次開啟請見 README「在 Mac 上安裝」。"
 
   # ---------------------------------------------------------------- 舊款 Intel Mac 版（macOS 10.15 Catalina 起）
   # 與通用版分開的安裝檔（檔名有 Intel-macOS10.15），給無法升級到 macOS 11 的舊 Intel Mac。
@@ -305,6 +313,7 @@ jobs:
           BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
           echo "APP_VERSION=$BASE.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y%m%d)" >> "$GITHUB_ENV"
+          echo "BUILD_STAMP=${{ needs.beta.outputs.stamp }}" >> "$GITHUB_ENV"
 
       # 沒有 Apple 開發者憑證時，用自製憑證（Secret：MAC_SIGN_P12）簽署：
       # 每一版的簽章身分相同，macOS 的螢幕錄影等權限更新後不用重新設定（ad-hoc 簽署每版都不同）
@@ -342,6 +351,7 @@ jobs:
         env:
           BUILD_SHA: ${{ github.sha }}
           BUILD_VERSION: ${{ env.APP_VERSION }}
+          BUILD_STAMP: ${{ env.BUILD_STAMP }}
           MACOSX_DEPLOYMENT_TARGET: "10.15"
           BUILD_TARGET: safari13
         run: npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config '{"bundle":{"macOS":{"minimumSystemVersion":"10.15"}}}'
@@ -364,7 +374,7 @@ jobs:
             fi
             codesign -dv "$DMG" 2>&1 | head -1 || true
           fi
-          OUT="Photo-Selector-Intel-macOS10.15-v${APP_VERSION}-${BUILD_DATE}.dmg"
+          OUT="Photo-Selector-Intel-macOS10.15-Ver.${BUILD_STAMP}.dmg"
           cp "$DMG" "$OUT"
           cp "$DMG" Photo-Selector-Intel-macOS10.15.dmg
           echo "DMG_NAME=$OUT" >> "$GITHUB_ENV"
@@ -418,18 +428,20 @@ jobs:
           BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
           echo "APP_VERSION=$BASE.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y%m%d)" >> "$GITHUB_ENV"
+          echo "BUILD_STAMP=${{ needs.beta.outputs.stamp }}" >> "$GITHUB_ENV"
 
       # WebView2：Windows 10 / 11 大多已內建；沒有的話安裝時自動下載（安裝檔小很多）
       - name: 編譯 Windows 版
         env:
           BUILD_SHA: ${{ github.sha }}
           BUILD_VERSION: ${{ env.APP_VERSION }}
+          BUILD_STAMP: ${{ env.BUILD_STAMP }}
         run: npx tauri build --bundles nsis --config '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}'
 
       - name: 整理安裝檔
         run: |
           EXE=$(ls src-tauri/target/release/bundle/nsis/*.exe | head -1)
-          OUT="Photo-Selector-Windows-v${APP_VERSION}-${BUILD_DATE}-setup.exe"
+          OUT="Photo-Selector-Windows-Ver.${BUILD_STAMP}-setup.exe"
           cp "$EXE" "$OUT"
           cp "$EXE" Photo-Selector-Windows-setup.exe
           echo "EXE_NAME=$OUT" >> "$GITHUB_ENV"
