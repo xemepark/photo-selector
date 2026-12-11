@@ -250,7 +250,7 @@ fn download_cloud(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> Result<us
     let paths: Vec<PathBuf> = ids
         .iter()
         .filter_map(|&id| sess.items.get(id as usize))
-        .flat_map(|it| it.files.iter().filter(|f| f.cloud && scan::path_is_dataless(&f.path)).map(|f| f.path.clone()).collect::<Vec<_>>())
+        .flat_map(|it| it.files.iter().filter(|f| scan::path_is_dataless(&f.path)).map(|f| f.path.clone()).collect::<Vec<_>>())
         .collect();
     let n = paths.len();
     std::thread::spawn(move || {

@@ -912,6 +912,35 @@ async function downloadFromCloud(ids: number[]) {
   setTimeout(() => void tick(), 3000);
 }
 
+/**
+ * 開著資料夾時，照片被 iCloud 移到雲端（「最佳化 Mac 儲存空間」）或下載回來：
+ * 每 15 秒檢查一次目前資料夾的照片，有變化就更新 iCloud 標記與縮圖，不用手動重新整理
+ */
+setInterval(() => {
+  if (document.hidden || !S.dir || !S.view.length || editor.isOpen || slideshow.active) return;
+  const session = S.session;
+  const ids = S.view.slice(0, 3000).filter((it) => it.kind !== "text").map((it) => it.id);
+  void api
+    .cloudStatus(session, ids)
+    .then((inCloud) => {
+      if (S.session !== session) return;
+      const now = new Set(inCloud);
+      const changed = new Set<number>();
+      for (const id of ids) {
+        const it = S.items[id];
+        if (it && !!it.cloud !== now.has(id)) {
+          it.cloud = now.has(id);
+          changed.add(id);
+        }
+      }
+      if (changed.size) {
+        grid.reloadThumbs(changed);
+        grid.refresh();
+      }
+    })
+    .catch(() => {});
+}, 15000);
+
 /** 第一次啟動的預設資料夾：下載項目（系統回報不出來時用 家目錄/Downloads） */
 async function defaultStartFolder(): Promise<string | null> {
   const d = await downloadDir().catch(() => null);

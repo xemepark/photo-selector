@@ -359,6 +359,12 @@ impl Core {
             if job.kind == Kind::Quick {
                 return respond_status(job.responder, StatusCode::NOT_FOUND);
             }
+            // macOS：跟 Finder 一樣向系統的快速查看要縮圖（iCloud 會提供雲端上的小縮圖，不用整個下載）。
+            // 不存進快取：下載回來後再產生正式的縮圖
+            #[cfg(target_os = "macos")]
+            if let Ok(png) = crate::video::thumbnail_png(&item.display().path, render::THUMB_EDGE) {
+                return respond(job.responder, StatusCode::OK, "image/png", png, false);
+            }
             return respond(job.responder, StatusCode::OK, "image/svg+xml", render::cloud_placeholder(), false);
         }
         // 快速小縮圖：沒有正式縮圖時取內嵌的小圖（沒有就回 404，前端直接等正式縮圖）

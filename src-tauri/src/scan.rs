@@ -109,7 +109,8 @@ impl Item {
     }
     /// 有任何一個檔案還在 iCloud 上（以現在的狀態為準）
     pub fn in_cloud_now(&self) -> bool {
-        self.files.iter().any(|f| f.cloud && path_is_dataless(&f.path))
+        // 開資料夾之後才被移到雲端的也算（開著資料夾時 iCloud「最佳化儲存空間」把檔案移走）
+        cfg!(target_os = "macos") && self.files.iter().any(|f| path_is_dataless(&f.path))
     }
     pub fn is_text(&self) -> bool {
         self.files[0].class == Class::Text
