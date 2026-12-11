@@ -1307,11 +1307,26 @@ async function pickFolder() {
   if (typeof dir === "string") openFolder(dir);
 }
 
-const folderTree = new FolderTree($("folder-tree"), (path, ev) => {
-  // ⌘ / Ctrl + 點資料夾：在新分頁開啟
-  if (ev && (ev.metaKey || ev.ctrlKey)) return void newTab(path);
-  if (path !== S.dir) void openFolder(path);
-});
+const folderTree = new FolderTree(
+  $("folder-tree"),
+  (path, ev) => {
+    // ⌘ / Ctrl + 點資料夾：在新分頁開啟
+    if (ev && (ev.metaKey || ev.ctrlKey)) return void newTab(path);
+    if (path !== S.dir) void openFolder(path);
+  },
+  () => S.dir,
+);
+
+/** 右鍵選單裡「我的最愛」的項目（mineRoot = 點的是我的最愛最上層那一列） */
+function favMenuItems(path: string, mineRoot = false): [string, string][] {
+  if (mineRoot)
+    return [
+      ["fav-up", "在我的最愛中上移"],
+      ["fav-down", "在我的最愛中下移"],
+      ["fav-remove", "從我的最愛移除"],
+    ];
+  return [folderTree.isFavorite(path) ? ["fav-remove", "從我的最愛移除"] : ["fav-add", "加入我的最愛"]];
+}
 $("tree-refresh").addEventListener("click", () => void folderTree.refresh());
 // 左側資料夾按右鍵：開啟、在新分頁開啟、在 Finder 中開啟、重新命名
 $("folder-tree").addEventListener("contextmenu", (e) => {
@@ -1323,6 +1338,8 @@ $("folder-tree").addEventListener("contextmenu", (e) => {
     ["f-open", "開啟"],
     ["f-tab", "在新分頁開啟"],
     ["f-reveal", IS_MAC_UI ? "在 Finder 中開啟" : "在檔案總管中開啟"],
+    ["-", ""],
+    ...favMenuItems(row.dataset.path, row.dataset.mine === "root"),
     ["-", ""],
     ["f-rename", "重新命名…"],
   ];
@@ -3252,6 +3269,14 @@ ctxMenu.addEventListener("click", (ev) => {
     else if (a === "f-trash") void deleteFolder(p);
     return;
   }
+  if (a?.startsWith("fav-")) {
+    const p = ctxFolder;
+    if (a === "fav-add") folderTree.addFavorite(p) && toast(`已加入我的最愛：${folderName(p)}`, 1500);
+    else if (a === "fav-remove") folderTree.removeFavorite(p);
+    else if (a === "fav-up") folderTree.moveFavorite(p, -1);
+    else if (a === "fav-down") folderTree.moveFavorite(p, 1);
+    return;
+  }
   if (!a || S.focus === null) return;
   if (a === "icloud") void downloadFromCloud(targets().filter((id) => S.items[id]?.cloud));
   else if (a === "textedit") void textEditor.openEdit(S.session, S.focus);
@@ -3298,6 +3323,8 @@ function showFolderMenu(path: string, ev: MouseEvent) {
     ["f-open", "開啟"],
     ["f-tab", "在新分頁開啟"],
     ["f-reveal", isMac ? "在 Finder 中開啟" : "在檔案總管中開啟"],
+    ["-", ""],
+    ...favMenuItems(path),
     ["-", ""],
     ["f-rename", "重新命名…"],
     ["f-new", "新增資料夾…"],
@@ -3427,6 +3454,7 @@ async function applyFolderRename(path: string, name: string): Promise<string> {
   });
   saveTabs();
   renderTabs();
+  folderTree.renameFavorite(path, np);
   const cur = S.dir ? moved(S.dir) : null;
   if (cur) {
     // 改的是目前這個資料夾（或它的上層）：換成新路徑重新讀取，保留選取與捲動

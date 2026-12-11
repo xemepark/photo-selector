@@ -49,7 +49,15 @@ function under(p: string, root: string) {
   return p.startsWith(r);
 }
 
+const MY_FAV_KEY = "myFavoriteFolders";
+
+function baseName(p: string) {
+  return p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+}
+
 export class FolderTree {
+  /** 使用者自訂的「我的最愛」（仿 Bridge 我的最愛面板），存在這台電腦 */
+  private mine: Node[] = [];
   private favs: Node[] = [];
   private vols: Node[] = [];
   private current = "";
@@ -58,8 +66,79 @@ export class FolderTree {
   constructor(
     private el: HTMLElement,
     private onOpen: (path: string, ev?: MouseEvent) => void,
+    /** 目前開啟的資料夾（「＋」加入我的最愛用） */
+    private currentDir: () => string = () => this.current,
   ) {
     el.addEventListener("click", (ev) => this.onClick(ev));
+    this.loadMine();
+  }
+
+  private loadMine() {
+    let list: { path: string; name?: string }[] = [];
+    try {
+      const v = JSON.parse(localStorage.getItem(MY_FAV_KEY) ?? "[]");
+      if (Array.isArray(v)) list = v.filter((x) => x && typeof x.path === "string");
+    } catch {
+      /* ignore */
+    }
+    const old = new Map(this.mine.map((n) => [n.path, n]));
+    this.mine = list.map(
+      (f) => old.get(f.path) ?? { name: f.name || baseName(f.path), path: f.path, icon: "📁", hasChildren: true, open: false, loading: false },
+    );
+  }
+
+  private saveMine() {
+    try {
+      localStorage.setItem(MY_FAV_KEY, JSON.stringify(this.mine.map((n) => ({ path: n.path, name: n.name }))));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  isFavorite(path: string) {
+    return this.mine.some((n) => n.path === path);
+  }
+
+  addFavorite(path: string): boolean {
+    if (!path || this.isFavorite(path)) return false;
+    this.mine.push({ name: baseName(path), path, icon: "📁", hasChildren: true, open: false, loading: false });
+    this.openRoots.delete("mine");
+    this.saveMine();
+    this.render();
+    return true;
+  }
+
+  removeFavorite(path: string) {
+    this.mine = this.mine.filter((n) => n.path !== path);
+    this.saveMine();
+    this.render();
+  }
+
+  /** 我的最愛裡上移（-1）/ 下移（1） */
+  moveFavorite(path: string, d: -1 | 1) {
+    const i = this.mine.findIndex((n) => n.path === path);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= this.mine.length) return;
+    [this.mine[i], this.mine[j]] = [this.mine[j], this.mine[i]];
+    this.saveMine();
+    this.render();
+  }
+
+  /** 資料夾改名 / 移動後更新我的最愛的路徑 */
+  renameFavorite(from: string, to: string) {
+    let changed = false;
+    for (const n of this.mine) {
+      if (n.path === from) {
+        n.path = to;
+        n.name = baseName(to);
+        n.children = undefined;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.saveMine();
+      this.render();
+    }
   }
 
   async init() {
@@ -161,6 +240,11 @@ export class FolderTree {
   private async onClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-act=refresh]")) return void this.refresh();
+    if (t.closest("[data-act=add-fav]")) {
+      const d = this.currentDir();
+      if (d) this.addFavorite(d);
+      return;
+    }
     const sec = t.closest<HTMLElement>("[data-section]");
     if (sec && !t.closest(".tree-row")) {
       const k = sec.dataset.section!;
@@ -169,7 +253,7 @@ export class FolderTree {
     }
     const row = t.closest<HTMLElement>(".tree-row");
     if (!row) return;
-    const n = this.find(row.dataset.path!);
+    const n = row.dataset.mine ? this.find(row.dataset.path!, this.mine) : this.find(row.dataset.path!);
     if (!n) return;
     if (t.closest(".twisty")) {
       // 點箭頭：展開 / 收合
@@ -181,27 +265,31 @@ export class FolderTree {
     this.onOpen(n.path, ev);
   }
 
-  private nodeHtml(n: Node, depth: number): string {
+  private nodeHtml(n: Node, depth: number, mine = false): string {
     const twisty = n.loading ? "…" : n.hasChildren ? (n.open ? "▾" : "▸") : "";
     const cur = n.path === this.current ? " current" : "";
-    let html = `<div class="tree-row${cur}" data-path="${esc(n.path)}" style="padding-left:${4 + depth * 14}px" title="${esc(n.path)}">
+    let html = `<div class="tree-row${cur}" data-path="${esc(n.path)}"${mine ? ` data-mine="${depth === 0 ? "root" : "sub"}"` : ""} style="padding-left:${4 + depth * 14}px" title="${esc(n.path)}">
       <span class="twisty">${twisty}</span><span class="ico">${n.icon}</span><span class="nm">${esc(n.name)}</span></div>`;
     if (n.open && n.children) {
       if (n.error) html += `<div class="tree-note" style="padding-left:${22 + depth * 14}px">${esc(n.error)}</div>`;
-      html += n.children.map((c) => this.nodeHtml(c, depth + 1)).join("");
+      html += n.children.map((c) => this.nodeHtml(c, depth + 1, mine)).join("");
     }
     return html;
   }
 
   render() {
-    const section = (key: string, title: string, nodes: Node[]) => {
-      if (!nodes.length) return "";
+    const section = (key: string, title: string, nodes: Node[], extra = "", empty = "") => {
+      if (!nodes.length && !empty) return "";
       const closed = this.openRoots.has(key); // 預設展開；點標題收合
-      return `<div class="tree-section" data-section="${key}"><span>${closed ? "▸" : "▾"} ${title}</span></div>
-        ${closed ? "" : nodes.map((n) => this.nodeHtml(n, 0)).join("")}`;
+      const mine = key === "mine";
+      return `<div class="tree-section" data-section="${key}"><span>${closed ? "▸" : "▾"} ${title}</span>${extra}</div>
+        ${closed ? "" : nodes.length ? nodes.map((n) => this.nodeHtml(n, 0, mine)).join("") : `<div class="tree-note fav-empty">${empty}</div>`}`;
     };
     const scroll = this.el.scrollTop;
-    this.el.innerHTML = section("fav", "常用", this.favs) + section("vol", "裝置", this.vols);
+    this.el.innerHTML =
+      section("mine", "我的最愛", this.mine, `<button class="fav-add" data-act="add-fav" title="把目前開啟的資料夾加入我的最愛">＋</button>`, "按「＋」加入目前的資料夾，或在資料夾上按右鍵「加入我的最愛」") +
+      section("fav", "常用", this.favs) +
+      section("vol", "裝置", this.vols);
     this.el.scrollTop = scroll;
   }
 }
