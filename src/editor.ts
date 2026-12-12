@@ -106,8 +106,9 @@ const LIQ_TOOLS: { m: LiqMode; label: string; icon: string; tip: string }[] = [
   },
 ];
 
+const LIQ_BRUSH_DEFAULT = { size: 60, strength: 50 };
 function loadLiqBrush(): { size: number; strength: number } {
-  const d = { size: 60, strength: 50 };
+  const d = { ...LIQ_BRUSH_DEFAULT };
   try {
     const v = JSON.parse(localStorage.getItem("editLiqBrush") ?? "null");
     if (v && typeof v === "object") for (const k of Object.keys(d) as (keyof typeof d)[]) if (Number.isFinite(v[k])) d[k] = v[k];
@@ -266,8 +267,9 @@ function saveCollapsed(c: Record<Sec, boolean>) {
   }
 }
 
+const BRUSH_DEFAULT = { size: 20, feather: 25, opacity: 100 };
 function loadBrush(): { size: number; feather: number; opacity: number } {
-  const d = { size: 20, feather: 25, opacity: 100 };
+  const d = { ...BRUSH_DEFAULT };
   try {
     const v = JSON.parse(localStorage.getItem("editBrush") ?? "null");
     if (v && typeof v === "object") for (const k of Object.keys(d) as (keyof typeof d)[]) if (Number.isFinite(v[k])) d[k] = v[k];
@@ -556,11 +558,18 @@ export class Editor {
       this.draw();
     });
     el.addEventListener("input", (e) => this.onInput(e));
+    // 雙擊調整項目的文字（或滑桿）：恢復預設值
     el.addEventListener("dblclick", (e) => {
-      const hi = (e.target as HTMLElement).closest<HTMLElement>("[data-hsl-reset]")?.dataset.hslReset;
+      const t = e.target as HTMLElement;
+      const hi = t.closest<HTMLElement>("[data-hsl-reset]")?.dataset.hslReset ?? t.closest<HTMLElement>("input[type=range][data-hsl]")?.dataset.hsl;
       if (hi !== undefined) return this.setHsl(Number(hi), 0);
-      const k = (e.target as HTMLElement).closest<HTMLElement>("[data-reset]")?.dataset.reset as NumKey | undefined;
-      if (k) this.set(k, 0);
+      const k = (t.closest<HTMLElement>("[data-reset]")?.dataset.reset ?? t.closest<HTMLElement>("input[type=range][data-key]")?.dataset.key) as NumKey | undefined;
+      if (k) return this.set(k, 0);
+      const bk = t.closest<HTMLElement>("[data-brush-reset]")?.dataset.brushReset ?? t.closest<HTMLElement>("input[type=range][data-brush]")?.dataset.brush;
+      if (bk) return this.setBrush(bk as "size" | "feather" | "opacity", BRUSH_DEFAULT[bk as keyof typeof BRUSH_DEFAULT]);
+      const lk = t.closest<HTMLElement>("[data-lbrush-reset]")?.dataset.lbrushReset ?? t.closest<HTMLElement>("input[type=range][data-lbrush]")?.dataset.lbrush;
+      if (lk) return this.setLiqBrush(lk as "size" | "strength", LIQ_BRUSH_DEFAULT[lk as keyof typeof LIQ_BRUSH_DEFAULT]);
+      if (t.closest("#ed-angle")) (this.q("[data-crop-angle-reset]") as HTMLElement).dispatchEvent(new MouseEvent("dblclick"));
     });
     this.q("#ed-reset").addEventListener("click", () => {
       this.p = clone(ZERO);
@@ -930,7 +939,7 @@ export class Editor {
     const light = rowsOf(GROUPS[0]);
     const color = rowsOf(GROUPS[1]);
     const brushRow = (k: string, label: string, min: number, max: number) => `<div class="ed-row">
-          <label>${label}</label>
+          <label data-brush-reset="${k}" title="雙擊恢復預設">${label}</label>
           <input type="number" data-brush-num="${k}" min="${min}" max="${max}" step="1" />
           <input type="range" data-brush="${k}" min="${min}" max="${max}" step="1" />
         </div>`;
@@ -950,7 +959,7 @@ export class Editor {
         <div class="muted small ed-crop-tip">B 開始修補 · 點一下或塗抹要去掉的地方 · Delete 刪除選取 · ⌘Z 復原 · [ 變小 ] 變大</div>
       </div>`;
     const lrow = (k: string, label: string, min: number, max: number) => `<div class="ed-row">
-          <label>${label}</label>
+          <label data-lbrush-reset="${k}" title="雙擊恢復預設">${label}</label>
           <input type="number" data-lbrush-num="${k}" min="${min}" max="${max}" step="1" />
           <input type="range" data-lbrush="${k}" min="${min}" max="${max}" step="1" />
         </div>`;
