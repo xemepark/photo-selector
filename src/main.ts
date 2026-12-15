@@ -13,6 +13,7 @@ import {
   DirInfo,
   LABELS,
   LABEL_PRESETS,
+  labelPresetOf,
   LabelKey,
   LabelNames,
   labelColor,
@@ -1385,11 +1386,35 @@ $("recent").addEventListener("click", (ev) => {
 // 先暫存，等 openFolder 設定好 session 再套用，避免評等、標籤沒有顯示
 const earlyMeta: { session: number; metas?: [number, Meta][]; done?: boolean }[] = [];
 
+/**
+ * 標籤名稱自動跟上 Bridge 的語言：設定還是英文的 Bridge 預設（Select、Approved…），
+ * 檔案裡卻是中文 Bridge 寫的（選取、已審批…）→ 自動改用中文那組，之後在這裡標的 Bridge 也認得
+ */
+let labelAutoChecked = false;
+function autoMatchLabelNames(metas: [number, Meta][]) {
+  if (labelAutoChecked) return;
+  const cur = getLabelNames();
+  const isEnBridge = LABELS.every((l) => cur[l.key] === LABEL_PRESETS[0].names[l.key]);
+  if (!isEnBridge) return void (labelAutoChecked = true);
+  for (const [, m] of metas) {
+    const pid = labelPresetOf(m.label);
+    if (!pid) continue;
+    labelAutoChecked = true;
+    if (pid === "bridge-zh" || pid === "bridge-zhcn") {
+      const p = LABEL_PRESETS.find((x) => x.id === pid)!;
+      setLabelNames({ ...p.names });
+      toast(`偵測到 Bridge 使用中文標籤名稱，已自動改用「${p.name}」（系統設定 → 標籤名稱）`, 6000);
+    }
+    return;
+  }
+}
+
 function applyMetaBatch(metas: [number, Meta][]) {
   for (const [id, m] of metas) {
     const o = S.overrides.get(id);
     S.meta.set(id, o ? { ...m, ...o } : m);
   }
+  autoMatchLabelNames(metas);
   S.metaLoaded += metas.length;
   scheduleUpdate();
   // 焦點那張的相機資訊剛讀到：更新最下面的檔案資訊

@@ -235,6 +235,16 @@ export const LABEL_PRESETS: { id: string; name: string; names: LabelNames }[] = 
     names: { red: "Select", yellow: "Second", green: "Approved", blue: "Review", purple: "To Do" },
   },
   {
+    id: "bridge-zh",
+    name: "Adobe Bridge 預設（繁體中文）",
+    names: { red: "選取", yellow: "第二", green: "已審批", blue: "檢閱", purple: "待辦" },
+  },
+  {
+    id: "bridge-zhcn",
+    name: "Adobe Bridge 預設（簡體中文）",
+    names: { red: "选择", yellow: "第二", green: "已批准", blue: "审阅", purple: "待办" },
+  },
+  {
     id: "lightroom",
     name: "Lightroom",
     names: { red: "Red", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple" },
@@ -242,11 +252,11 @@ export const LABEL_PRESETS: { id: string; name: string; names: LabelNames }[] = 
 ];
 
 const ZH_ALIASES: Record<LabelKey, string[]> = {
-  red: ["紅", "紅色", "红", "红色"],
+  red: ["紅", "紅色", "红", "红色", "選擇", "选取"],
   yellow: ["黃", "黃色", "黄", "黄色"],
-  green: ["綠", "綠色", "绿", "绿色"],
-  blue: ["藍", "藍色", "蓝", "蓝色"],
-  purple: ["紫", "紫色"],
+  green: ["綠", "綠色", "绿", "绿色", "已核准", "已批准", "核准", "已審核", "已审批"],
+  blue: ["藍", "藍色", "蓝", "蓝色", "審閱", "检阅", "審查"],
+  purple: ["紫", "紫色", "待處理", "待办事项", "待辦事項"],
 };
 
 function loadNames(): LabelNames {
@@ -280,13 +290,27 @@ export function labelName(key: LabelKey): string {
 }
 
 /** 檔案中的標籤文字 → 顏色（認得目前設定、Bridge、Lightroom 與中文顏色名稱）；認不得回傳 null */
+/** 比對用：去掉所有空白（含全形空白、零寬字元）、統一大小寫與 Unicode 正規化 */
+function norm(s: string) {
+  return s.normalize("NFC").replace(/[\s\u3000\u200b-\u200d\ufeff]/g, "").toLowerCase();
+}
+
 export function labelKey(text?: string | null): LabelKey | null {
   if (!text) return null;
-  const t = text.trim().toLowerCase();
+  const t = norm(text);
+  if (!t) return null;
   const keys = LABELS.map((l) => l.key);
-  for (const k of keys) if (labelNames[k].trim().toLowerCase() === t) return k;
-  for (const p of LABEL_PRESETS) for (const k of keys) if (p.names[k].toLowerCase() === t) return k;
-  for (const k of keys) if (ZH_ALIASES[k].includes(text.trim())) return k;
+  for (const k of keys) if (norm(labelNames[k]) === t) return k;
+  for (const p of LABEL_PRESETS) for (const k of keys) if (norm(p.names[k]) === t) return k;
+  for (const k of keys) if (ZH_ALIASES[k].some((a) => norm(a) === t)) return k;
+  return null;
+}
+
+/** 檔案裡的標籤是哪一組預設名稱（自動切換設定用）；認不得回傳 null */
+export function labelPresetOf(text?: string | null): string | null {
+  if (!text) return null;
+  const t = norm(text);
+  for (const p of LABEL_PRESETS) if (LABELS.some((l) => norm(p.names[l.key]) === t)) return p.id;
   return null;
 }
 

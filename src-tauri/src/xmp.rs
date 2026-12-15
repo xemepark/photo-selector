@@ -39,7 +39,34 @@ fn escape(s: &str) -> String {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    let s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'");
+    // 數字字元參照（&#x9078; / &#36984;）：有些軟體把中文寫成這種形式
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find("&#") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 2..];
+        let decoded = tail.find(';').filter(|&e| e <= 8).and_then(|e| {
+            let num = &tail[..e];
+            let cp = match num.strip_prefix(['x', 'X']) {
+                Some(h) => u32::from_str_radix(h, 16).ok()?,
+                None => num.parse::<u32>().ok()?,
+            };
+            char::from_u32(cp).map(|c| (c, e))
+        });
+        match decoded {
+            Some((c, e)) => {
+                out.push(c);
+                rest = &tail[e + 1..];
+            }
+            None => {
+                out.push_str("&#");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("&amp;", "&")
 }
 
 /// 找出 `name="..."` 屬性（前面必須是空白），回傳 (整段範圍, 值的範圍)
@@ -451,6 +478,16 @@ pub fn is_own_simple_sidecar(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chinese_label_and_numeric_entities() {
+        let a = parse(r#"<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating="5" xmp:Label="選取"/></rdf:RDF></x:xmpmeta>"#);
+        assert_eq!(a.label.as_deref(), Some("選取"));
+        let b = parse(r#"<rdf:Description xmp:Label="&#x5DF2;&#23529;&#25209;"/>"#);
+        assert_eq!(b.label.as_deref(), Some("已審批"));
+        let c = parse(r#"<rdf:Description><xmp:Label>A &amp; B &#bad;</xmp:Label></rdf:Description>"#);
+        assert_eq!(c.label.as_deref(), Some("A & B &#bad;"));
+    }
+
     use super::*;
 
     #[test]
