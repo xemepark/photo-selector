@@ -2584,6 +2584,15 @@ document.addEventListener(
  * 中文輸入法（注音、拼音…）開著時，按 1–5、X 等鍵送來的 key 會是 "Process" 或注音符號（ㄅ、ˇ…），
  * 快捷鍵就全部失靈、看起來像當掉。改用實體按鍵位置（ev.code）換回英文按鍵，輸入法開著也能評分、標籤
  */
+/** 焦點在可以打字的欄位（搜尋、路徑、改名…）：按鍵是在打字，不當快捷鍵 */
+function isTyping(t: HTMLElement | null): boolean {
+  if (!t) return false;
+  if (t.tagName === "TEXTAREA" || t.isContentEditable) return true;
+  if (t.tagName !== "INPUT") return false;
+  const type = ((t as HTMLInputElement).type || "text").toLowerCase();
+  return !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(type);
+}
+
 function shortcutKey(ev: KeyboardEvent): string {
   const k = ev.key;
   const ime = ev.isComposing || ev.keyCode === 229 || k === "Process" || k === "Unidentified" || (k.length === 1 && k.charCodeAt(0) > 127);
@@ -2610,7 +2619,13 @@ document.addEventListener("keydown", (ev) => {
   if (textEditor.isOpen || annotator.isOpen) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === "s" && !IS_MAC_UI) return ev.preventDefault(), void captureAndAnnotate();
   const t = ev.target as HTMLElement;
-  if (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") return;
+  if (isTyping(t)) return;
+  // 剛用滑鼠點過的勾選框、縮圖大小滑桿、排序選單、按鈕還留著焦點：
+  // 以前會讓 1–5、Esc、方向鍵全部沒反應（看起來像當掉），現在把焦點還給照片區再照常處理
+  if (t !== document.body && t !== gridEl && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "BUTTON") && !t.closest("dialog, .modal")) {
+    t.blur();
+    gridEl.focus({ preventScroll: true });
+  }
   const mod = ev.ctrlKey || ev.metaKey;
   const k = shortcutKey(ev);
   // 分頁：⌘1–9 切換、⌃Tab / ⌃⇧Tab 下一個 / 上一個、⌘T 新增、⌘W 關閉（macOS 由選單處理 ⌘T / ⌘W）
