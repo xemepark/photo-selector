@@ -237,7 +237,7 @@ export const LABEL_PRESETS: { id: string; name: string; names: LabelNames }[] = 
   {
     id: "bridge-zh",
     name: "Adobe Bridge 預設（繁體中文）",
-    names: { red: "選取", yellow: "第二", green: "已審批", blue: "檢閱", purple: "待辦" },
+    names: { red: "選取", yellow: "附議", green: "已審批", blue: "檢視", purple: "待處理" },
   },
   {
     id: "bridge-zhcn",
@@ -253,10 +253,10 @@ export const LABEL_PRESETS: { id: string; name: string; names: LabelNames }[] = 
 
 const ZH_ALIASES: Record<LabelKey, string[]> = {
   red: ["紅", "紅色", "红", "红色", "選擇", "选取"],
-  yellow: ["黃", "黃色", "黄", "黄色"],
+  yellow: ["黃", "黃色", "黄", "黄色", "附议", "第二"],
   green: ["綠", "綠色", "绿", "绿色", "已核准", "已批准", "核准", "已審核", "已审批"],
-  blue: ["藍", "藍色", "蓝", "蓝色", "審閱", "检阅", "審查"],
-  purple: ["紫", "紫色", "待處理", "待办事项", "待辦事項"],
+  blue: ["藍", "藍色", "蓝", "蓝色", "審閱", "检阅", "審查", "檢閱", "检视"],
+  purple: ["紫", "紫色", "待辦", "待处理", "待办事项", "待辦事項"],
 };
 
 function loadNames(): LabelNames {
@@ -306,11 +306,18 @@ export function labelKey(text?: string | null): LabelKey | null {
   return null;
 }
 
+/** 上一版誤設的繁中名稱（第二、檢閱、待辦）：設定若還是這組，自動更正為 Bridge 實際的名稱 */
+export const OLD_BRIDGE_ZH: LabelNames = { red: "選取", yellow: "第二", green: "已審批", blue: "檢閱", purple: "待辦" };
+
 /** 檔案裡的標籤是哪一組預設名稱（自動切換設定用）；認不得回傳 null */
 export function labelPresetOf(text?: string | null): string | null {
   if (!text) return null;
   const t = norm(text);
-  for (const p of LABEL_PRESETS) if (LABELS.some((l) => norm(p.names[l.key]) === t)) return p.id;
+  for (const p of LABEL_PRESETS) if (p.id !== "bridge-zhcn" && LABELS.some((l) => norm(p.names[l.key]) === t)) return p.id;
+  // 上一版寫進檔案的「第二、檢閱、待辦」也算繁中 Bridge（「第二」同時是簡中名稱，繁中優先）
+  if (LABELS.some((l) => norm(OLD_BRIDGE_ZH[l.key]) === t)) return "bridge-zh";
+  const cn = LABEL_PRESETS.find((p) => p.id === "bridge-zhcn")!;
+  if (LABELS.some((l) => norm(cn.names[l.key]) === t)) return cn.id;
   return null;
 }
 

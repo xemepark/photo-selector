@@ -14,6 +14,7 @@ import {
   LABELS,
   LABEL_PRESETS,
   labelPresetOf,
+  OLD_BRIDGE_ZH,
   LabelKey,
   LabelNames,
   labelColor,
@@ -1395,6 +1396,12 @@ function autoMatchLabelNames(metas: [number, Meta][]) {
   if (labelAutoChecked) return;
   const cur = getLabelNames();
   const isEnBridge = LABELS.every((l) => cur[l.key] === LABEL_PRESETS[0].names[l.key]);
+  if (LABELS.every((l) => cur[l.key] === OLD_BRIDGE_ZH[l.key])) {
+    // 上一版自動套用的繁中名稱有三個寫錯，直接更正成 Bridge 實際的名稱
+    labelAutoChecked = true;
+    setLabelNames({ ...LABEL_PRESETS.find((x) => x.id === "bridge-zh")!.names });
+    return;
+  }
   if (!isEnBridge) return void (labelAutoChecked = true);
   for (const [, m] of metas) {
     const pid = labelPresetOf(m.label);
