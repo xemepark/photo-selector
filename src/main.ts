@@ -2580,6 +2580,27 @@ document.addEventListener(
   true,
 );
 
+/**
+ * 中文輸入法（注音、拼音…）開著時，按 1–5、X 等鍵送來的 key 會是 "Process" 或注音符號（ㄅ、ˇ…），
+ * 快捷鍵就全部失靈、看起來像當掉。改用實體按鍵位置（ev.code）換回英文按鍵，輸入法開著也能評分、標籤
+ */
+function shortcutKey(ev: KeyboardEvent): string {
+  const k = ev.key;
+  const ime = ev.isComposing || ev.keyCode === 229 || k === "Process" || k === "Unidentified" || (k.length === 1 && k.charCodeAt(0) > 127);
+  if (!ime) return k;
+  const c = ev.code;
+  let m = /^(?:Digit|Numpad)([0-9])$/.exec(c);
+  if (m) return m[1];
+  m = /^Key([A-Z])$/.exec(c);
+  if (m) return ev.shiftKey ? m[1] : m[1].toLowerCase();
+  const map: Record<string, string> = {
+    Minus: "-", Equal: "=", NumpadAdd: "+", NumpadSubtract: "-", BracketLeft: "[", BracketRight: "]",
+    Space: " ", Enter: "Enter", NumpadEnter: "Enter", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
+    ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown",
+  };
+  return map[c] ?? k;
+}
+
 document.addEventListener("keydown", (ev) => {
   // 調整視窗開著時，按鍵全部交給它（包含焦點在滑桿上時的 Esc / Enter）
   if (editor.isOpen) {
@@ -2591,7 +2612,7 @@ document.addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") return;
   const mod = ev.ctrlKey || ev.metaKey;
-  const k = ev.key;
+  const k = shortcutKey(ev);
   // 分頁：⌘1–9 切換、⌃Tab / ⌃⇧Tab 下一個 / 上一個、⌘T 新增、⌘W 關閉（macOS 由選單處理 ⌘T / ⌘W）
   if (mod && !ev.altKey && /^[1-9]$/.test(k) && tabs.length > 1) {
     ev.preventDefault();
