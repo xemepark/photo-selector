@@ -129,7 +129,7 @@ async fn open_folder(app: AppHandle, core: CoreState<'_>, path: String, recursiv
     let s2 = sess.clone();
     // 用專屬的 2 個執行緒讀（不佔滿 CPU / 硬碟），畫面上的縮圖還在產生時先讓路（最多等 0.3 秒，仍會穩定前進）
     static META_POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    let pool = META_POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(2).thread_name(|i| format!("meta-{i}")).build().unwrap());
+    let pool = META_POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(2).thread_name(|i| format!("meta-{i}")).start_handler(|_| core::background_priority()).build().unwrap());
     pool.spawn(move || {
         s2.items.par_chunks(24).for_each(|chunk| {
             if core2.current().id != s2.id {
@@ -429,10 +429,16 @@ async fn copy_image(data: String) -> Result<(), String> {
 }
 
 /// 這些項目中還在 iCloud 上的（id）
+/// （每 15 秒會呼叫一次：在背景執行緒檢查，不佔用畫面的主執行緒）
 #[tauri::command]
-fn cloud_status(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> Result<Vec<u32>, String> {
+async fn cloud_status(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> Result<Vec<u32>, String> {
+    if !cfg!(target_os = "macos") {
+        return Ok(vec![]);
+    }
     let sess = core.session(session)?;
-    Ok(ids.into_iter().filter(|&id| sess.items.get(id as usize).is_some_and(|it| it.in_cloud_now())).collect())
+    tauri::async_runtime::spawn_blocking(move || ids.into_iter().filter(|&id| sess.items.get(id as usize).is_some_and(|it| it.in_cloud_now())).collect())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 資料夾不存在時（被刪除、改名、外接硬碟沒接上）找最近一層還存在的上層資料夾
@@ -858,6 +864,7 @@ fn analysis_pool() -> &'static rayon::ThreadPool {
         rayon::ThreadPoolBuilder::new()
             .num_threads((n / 2).max(1))
             .thread_name(|i| format!("analysis-{i}"))
+            .start_handler(|_| core::background_priority())
             .build()
             .expect("analysis pool")
     })
@@ -908,7 +915,7 @@ async fn export_images(
     tauri::async_runtime::spawn_blocking(move || {
         // 5000 萬像素的照片解碼後約 150MB，同時處理的張數要有上限
         let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(1, 4);
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| e.to_string())?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).start_handler(|_| core::background_priority()).build().map_err(|e| e.to_string())?;
         let done = AtomicUsize::new(0);
         let _ = app.emit("export-progress", ExportProgress { done: 0, total });
         let results: Vec<Result<Vec<PathBuf>, String>> = pool.install(|| {
@@ -1601,6 +1608,8 @@ fn mac_menu<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu:
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 共用的平行運算（解碼、液化、調整等）也用背景優先權，畫面優先
+    let _ = rayon::ThreadPoolBuilder::new().start_handler(|_| core::background_priority()).build_global();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(mac_menu).on_menu_event(|app, ev| {

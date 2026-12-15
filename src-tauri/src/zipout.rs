@@ -70,6 +70,7 @@ pub fn make_zip(
     // 套用調整（解碼、編碼整張照片）比較花時間：最多 4 張同時處理
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads((std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(1, 4))
+        .start_handler(|_| crate::core::background_priority())
         .build()?;
     let prepared: Vec<Result<Vec<(PathBuf, String, bool)>, String>> = pool.install(|| {
         items

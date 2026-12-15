@@ -96,7 +96,24 @@ fn disk_key(item: &Item) -> (String, i64, i64) {
 }
 
 fn workers() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).max(2)
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    // 雙核心（4 執行緒）以下的舊電腦只用 2 個，留 CPU 給畫面
+    if n <= 4 { 2 } else { n - 1 }
+}
+
+/// 背景工作（縮圖、讀資料、選片分析、轉存）的執行緒降為「公用程式」優先權（macOS QoS utility）：
+/// CPU 忙的時候系統先照顧畫面與操作，舊電腦（雙核心 MacBook Air 等）比較不會卡住
+pub fn background_priority() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn pthread_set_qos_class_self_np(qos: u32, relative_priority: i32) -> i32;
+        }
+        const QOS_CLASS_UTILITY: u32 = 0x11;
+        unsafe {
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+        }
+    }
 }
 
 impl Core {
@@ -120,7 +137,13 @@ impl Core {
         let workers = workers();
         for i in 0..workers {
             let c = core.clone();
-            std::thread::Builder::new().name(format!("thumb-{i}")).spawn(move || c.worker()).unwrap();
+            std::thread::Builder::new()
+                .name(format!("thumb-{i}"))
+                .spawn(move || {
+                    background_priority();
+                    c.worker()
+                })
+                .unwrap();
         }
         Ok(core)
     }
