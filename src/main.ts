@@ -3178,6 +3178,74 @@ async function openPath(text: string): Promise<boolean> {
 
 // ---------------------------------------------------------------- 從 Finder 拖資料夾 / 照片進來
 
+type DropAction = "open" | "move" | "copy";
+
+/** 拖入檔案時的詢問視窗：1 開啟資料夾、2 移動到此資料夾、3 複製到此資料夾（Esc 取消） */
+function askDropAction(paths: string[], dir: string): Promise<DropAction | null> {
+  return new Promise((resolve) => {
+    const base = (x: string) => x.split(/[\\/]/).filter(Boolean).pop() ?? x;
+    const what = paths.length === 1 ? `「${base(paths[0])}」` : `${paths.length} 個項目`;
+    const box = document.createElement("div");
+    box.className = "modal drop-ask";
+    box.innerHTML = `<div class="modal-box drop-ask-box"><h2>拖入${escapeHtml(what)}</h2>
+      <p class="muted small">目前的資料夾：${escapeHtml(folderLabel(dir))}</p>
+      <div class="drop-ask-list">
+        <button data-a="open"><b>1</b><span>開啟資料夾<small>拖入的是照片時，開啟它所在的資料夾並選取那張</small></span></button>
+        <button data-a="move"><b>2</b><span>移動到此資料夾<small>原本位置的檔案會移過來</small></span></button>
+        <button data-a="copy"><b>3</b><span>複製到此資料夾<small>原本位置的檔案保留</small></span></button>
+      </div>
+      <div class="modal-actions"><span></span><button data-a="cancel">取消</button></div></div>`;
+    document.body.appendChild(box);
+    const finish = (a: DropAction | null) => {
+      document.removeEventListener("keydown", onKey, true);
+      box.remove();
+      gridEl.focus();
+      resolve(a);
+    };
+    // 視窗開著時，按鍵只給這個視窗（不要變成替照片評分）
+    const onKey = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.key === "1") finish("open");
+      else if (e.key === "2") finish("move");
+      else if (e.key === "3") finish("copy");
+      else if (e.key === "Escape") finish(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    box.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
+      if (b) finish(b.dataset.a === "cancel" ? null : (b.dataset.a as DropAction));
+      else if (e.target === box) finish(null);
+    });
+    box.querySelector<HTMLButtonElement>('[data-a="open"]')?.focus();
+  });
+}
+
+/** 把拖入的檔案移動 / 複製到目前資料夾，完成後重新讀取並選取它們 */
+async function dropInto(paths: string[], dir: string, mode: "move" | "copy") {
+  const verb = mode === "move" ? "移動" : "複製";
+  const t = setTimeout(() => toast(`正在${verb} ${paths.length} 個項目…`, 60000), 400);
+  try {
+    const r = await api.dropFiles(paths, dir, mode);
+    clearTimeout(t);
+    if (S.dir === dir) await doRefreshFolder(true);
+    void folderTree.refresh();
+    // 選取剛放進來的照片
+    const names = new Set((r.files ?? []).map((f) => (f.split(/[\\/]/).pop() ?? f).toLowerCase()));
+    const got = S.items.filter((it) => it.files.some((f) => names.has(f.toLowerCase())) && S.viewIndex.has(it.id));
+    if (got.length) {
+      setFocus(got[0].id, false);
+      S.selected = new Set(got.map((it) => it.id));
+      update();
+    }
+    const fail = r.failed.length ? `，${r.failed.length} 個失敗：${r.failed[0]}` : "";
+    toast(`已${verb} ${r.done} 個項目到「${folderLabel(dir)}」${fail}`, r.failed.length ? 8000 : 4000);
+  } catch (e) {
+    clearTimeout(t);
+    toast(`${verb}失敗：${e}`, 6000);
+  }
+}
+
 {
   const overlay = $("drop-overlay");
   let lastOwnDrag = 0;
@@ -3226,7 +3294,11 @@ async function openPath(text: string): Promise<boolean> {
     if (ownDrop && (p.type === "over" || p.type === "leave")) return;
     if (p.type === "enter") {
       if (ownDrop || !p.paths.length) return;
-      $("drop-text").textContent = p.paths.length > 1 ? `放開以分頁開啟這 ${p.paths.length} 個資料夾` : "放開以開啟這個資料夾";
+      $("drop-text").textContent = S.dir
+        ? `放開後選擇：開啟、移動或複製到此資料夾（${p.paths.length} 個項目）`
+        : p.paths.length > 1
+          ? `放開以分頁開啟這 ${p.paths.length} 個資料夾`
+          : "放開以開啟這個資料夾";
       overlay.classList.remove("hidden");
     } else if (p.type === "leave") {
       overlay.classList.add("hidden");
@@ -3238,10 +3310,17 @@ async function openPath(text: string): Promise<boolean> {
       }
       if (editor.isOpen || slideshow.active) return toast("請先關閉調整視窗或幻燈片，再拖入資料夾");
       if (S.loupe) closeLoupe();
+      const paths = p.paths;
       void (async () => {
+        // 已經開著資料夾：問要開啟、移動到這裡，還是複製到這裡
+        if (S.dir) {
+          const act = await askDropAction(paths, S.dir);
+          if (!act) return;
+          if (act !== "open") return void dropInto(paths, S.dir, act);
+        }
         // 拖入多個資料夾：第一個在目前分頁開啟，其他各開一個新分頁
-        if (!(await openPath(p.paths[0]))) return;
-        for (const extra of p.paths.slice(1)) {
+        if (!(await openPath(paths[0]))) return;
+        for (const extra of paths.slice(1)) {
           try {
             const r = await api.resolvePath(extra);
             await newTab(r.dir);

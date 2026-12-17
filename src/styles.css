@@ -705,3 +705,19 @@ body.folder-dragging, body.folder-dragging * { cursor: grabbing !important; }
 /* 視窗內拖移（Windows）：跟著滑鼠的張數提示 */
 .inner-drag-ghost { position: fixed; z-index: 9999; pointer-events: none; padding: 3px 9px; border-radius: 10px; background: var(--accent); color: #111; font-size: 12px; font-weight: 600; box-shadow: 0 2px 8px #0008; }
 body.inner-dragging, body.inner-dragging * { cursor: grabbing !important; }
+
+/* ---------- 從外面拖入檔案：詢問開啟 / 移動 / 複製 ---------- */
+.drop-ask-box { width: min(440px, calc(100% - 32px)); }
+.drop-ask-box h2 { overflow-wrap: anywhere; }
+.drop-ask-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; }
+.drop-ask-list button {
+  display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 14px;
+}
+.drop-ask-list button:hover, .drop-ask-list button:focus-visible { border-color: var(--accent); background: #f0b43c14; outline: none; }
+.drop-ask-list b {
+  flex: none; width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
+  background: var(--accent); color: #111; font-size: 13px;
+}
+.drop-ask-list span { display: flex; flex-direction: column; gap: 2px; }
+.drop-ask-list small { color: var(--muted); font-size: 12px; }

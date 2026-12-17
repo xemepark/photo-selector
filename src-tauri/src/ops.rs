@@ -235,6 +235,47 @@ pub fn copy_plain(paths: &[PathBuf], dest: &Path) -> TransferResult {
     res
 }
 
+/// 從外面（Finder / 檔案總管）拖進來的檔案或資料夾：移到目標資料夾（同名自動加編號）。
+/// 同一個磁碟直接改路徑；不同磁碟（外接硬碟、隨身碟）先拷貝、確認成功後才刪除原本的
+pub fn move_plain(paths: &[PathBuf], dest: &Path) -> TransferResult {
+    let mut res = TransferResult::default();
+    for p in paths {
+        if p.parent() == Some(dest) {
+            res.failed.push(format!("{}：已經在這個資料夾裡", p.display()));
+            continue;
+        }
+        let r = if p.is_dir() {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut dst = dest.join(&name);
+            let mut n = 1;
+            while dst.exists() {
+                dst = dest.join(format!("{name}_{n}"));
+                n += 1;
+            }
+            if dest.starts_with(p) {
+                Err(io::Error::other("不能把資料夾移到它自己裡面"))
+            } else {
+                fs::rename(p, &dst)
+                    .or_else(|_| copy_dir(p, &dst).and_then(|_| fs::remove_dir_all(p)))
+                    .map(|_| dst)
+            }
+        } else {
+            let dst = target_names(std::slice::from_ref(p), dest).remove(0);
+            fs::rename(p, &dst)
+                .or_else(|_| copy_preserving(p, &dst).and_then(|_| fs::remove_file(p)))
+                .map(|_| dst)
+        };
+        match r {
+            Ok(d) => {
+                res.done += 1;
+                res.files.push(d.to_string_lossy().into_owned());
+            }
+            Err(e) => res.failed.push(format!("{}：{e}", p.display())),
+        }
+    }
+    res
+}
+
 fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
     for e in fs::read_dir(src)? {

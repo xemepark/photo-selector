@@ -856,6 +856,28 @@ async fn clipboard_paste(dest: String, apply_edits: Option<bool>) -> Result<ops:
     .map_err(|e| e.to_string())?
 }
 
+/// 從外面拖進來的檔案 / 資料夾：移動或複製到 dest（使用者在詢問視窗選的）
+#[tauri::command]
+async fn drop_files(paths: Vec<String>, dest: String, mode: String) -> Result<ops::TransferResult, String> {
+    let dest = PathBuf::from(dest);
+    if !dest.is_dir() {
+        return Err("找不到目前的資料夾".into());
+    }
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).filter(|p| p.exists()).collect();
+    if paths.is_empty() {
+        return Err("找不到拖進來的檔案".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if mode == "move" {
+            ops::move_plain(&paths, &dest)
+        } else {
+            ops::copy_plain(&paths, &dest)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// 選片分析專用的執行緒池：最多用一半的 CPU 核心，留給縮圖與全螢幕預覽，操作才不會卡
 fn analysis_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
@@ -1654,6 +1676,7 @@ pub fn run() {
             load_custom_order,
             save_custom_order,
             clipboard_paste,
+            drop_files,
             photoshop_app,
             open_in_photoshop,
             save_image,

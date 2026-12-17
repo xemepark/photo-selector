@@ -148,6 +148,8 @@ export const api = {
   loadCustomOrder: (dir: string) => invoke<string[]>("load_custom_order", { dir }),
   saveCustomOrder: (dir: string, keys: string[]) => invoke<void>("save_custom_order", { dir, keys }),
   clipboardCopy: (session: number, ids: number[], folders: string[]) => invoke<number>("clipboard_copy", { session, ids, folders }),
+  dropFiles: (paths: string[], dest: string, mode: "move" | "copy") =>
+    invoke<{ done: number; failed: string[]; files?: string[] }>("drop_files", { paths, dest, mode }),
   clipboardPaste: (dest: string, applyEdits: boolean) => invoke<{ done: number; failed: string[] }>("clipboard_paste", { dest, applyEdits }),
   saveImage: (dir: string, name: string, data: string, overwrite?: string) => invoke<string>("save_image", { dir, name, data, overwrite: overwrite ?? null }),
   copyImage: (data: string) => invoke<void>("copy_image", { data }),
