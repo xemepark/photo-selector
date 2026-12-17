@@ -622,6 +622,7 @@ searchInput.addEventListener(
   }, 150),
 );
 searchInput.addEventListener("keydown", (e) => {
+  if (composing(e)) return;
   if (e.key === "Escape") {
     e.preventDefault();
     setSearch("");
@@ -789,7 +790,20 @@ function newSubdirFor(dest: string) {
 }
 
 /** 開啟資料夾；成功回傳 true（quiet：失敗時不顯示錯誤，由呼叫端處理） */
+/**
+ * 還在寫入檔案的評等 / 標籤。重新讀取資料夾（新增資料夾、重新整理、切換分頁…）前要先等它們寫完，
+ * 否則會讀到還沒寫進去的舊評等，畫面上看起來像評等被清掉
+ */
+const pendingWrites = new Set<Promise<unknown>>();
+function trackWrite<T>(p: Promise<T>): Promise<T> {
+  pendingWrites.add(p);
+  const done = () => pendingWrites.delete(p);
+  p.then(done, done);
+  return p;
+}
+
 async function openFolder(path: string, quiet = false): Promise<boolean> {
+  if (pendingWrites.size) await Promise.allSettled([...pendingWrites]);
   let res: OpenResult;
   try {
     res = await api.openFolder(path, S.recursive);
@@ -1778,7 +1792,7 @@ async function applyRating(rating: number | "toggle-reject") {
   ids.forEach((id) => setLocal(id, { rating: value }));
   afterEdit(advanceTo);
   try {
-    await api.setRating(S.session, ids, value);
+    await trackWrite(api.setRating(S.session, ids, value));
   } catch (e) {
     prev.forEach(([id, r]) => setLocal(id, { rating: r }));
     update();
@@ -1796,7 +1810,7 @@ async function applyLabel(key: LabelKey) {
   ids.forEach((id) => setLocal(id, { label: value }));
   afterEdit(advanceTo);
   try {
-    await api.setLabel(S.session, ids, value);
+    await trackWrite(api.setLabel(S.session, ids, value));
   } catch (e) {
     prev.forEach(([id, l]) => setLocal(id, { label: l }));
     update();
@@ -2599,10 +2613,6 @@ document.addEventListener(
   true,
 );
 
-/**
- * 中文輸入法（注音、拼音…）開著時，按 1–5、X 等鍵送來的 key 會是 "Process" 或注音符號（ㄅ、ˇ…），
- * 快捷鍵就全部失靈、看起來像當掉。改用實體按鍵位置（ev.code）換回英文按鍵，輸入法開著也能評分、標籤
- */
 /** 焦點在可以打字的欄位（搜尋、路徑、改名…）：按鍵是在打字，不當快捷鍵 */
 function isTyping(t: HTMLElement | null): boolean {
   if (!t) return false;
@@ -2612,21 +2622,9 @@ function isTyping(t: HTMLElement | null): boolean {
   return !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(type);
 }
 
-function shortcutKey(ev: KeyboardEvent): string {
-  const k = ev.key;
-  const ime = ev.isComposing || ev.keyCode === 229 || k === "Process" || k === "Unidentified" || (k.length === 1 && k.charCodeAt(0) > 127);
-  if (!ime) return k;
-  const c = ev.code;
-  let m = /^(?:Digit|Numpad)([0-9])$/.exec(c);
-  if (m) return m[1];
-  m = /^Key([A-Z])$/.exec(c);
-  if (m) return ev.shiftKey ? m[1] : m[1].toLowerCase();
-  const map: Record<string, string> = {
-    Minus: "-", Equal: "=", NumpadAdd: "+", NumpadSubtract: "-", BracketLeft: "[", BracketRight: "]",
-    Space: " ", Enter: "Enter", NumpadEnter: "Enter", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
-    ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown",
-  };
-  return map[c] ?? k;
+/** 輸入法正在組字（注音、拼音選字中）：這個按鍵是在打字，不能當快捷鍵 */
+function composing(ev: KeyboardEvent): boolean {
+  return ev.isComposing || ev.keyCode === 229 || ev.key === "Process";
 }
 
 document.addEventListener("keydown", (ev) => {
@@ -2646,7 +2644,9 @@ document.addEventListener("keydown", (ev) => {
     gridEl.focus({ preventScroll: true });
   }
   const mod = ev.ctrlKey || ev.metaKey;
-  const k = shortcutKey(ev);
+  // 輸入法組字中的按鍵一律不當快捷鍵（以前會把注音的ㄢ、ˇ… 當成 0、3，替選取的照片改評等）
+  if (composing(ev)) return;
+  const k = ev.key;
   // 分頁：⌘1–9 切換、⌃Tab / ⌃⇧Tab 下一個 / 上一個、⌘T 新增、⌘W 關閉（macOS 由選單處理 ⌘T / ⌘W）
   if (mod && !ev.altKey && /^[1-9]$/.test(k) && tabs.length > 1) {
     ev.preventDefault();
@@ -3255,6 +3255,7 @@ async function openPath(text: string): Promise<boolean> {
 }
 
 pathInput.addEventListener("keydown", (ev) => {
+  if (composing(ev)) return;
   if (ev.key === "Enter") {
     ev.preventDefault();
     void gotoPath();
@@ -3503,6 +3504,9 @@ function askName(title: string, value: string, submit: (name: string) => Promise
   box.querySelector('[data-a="ok"]')!.addEventListener("click", () => void ok());
   input.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
+    // 注音選字按 Enter 是在確認文字，不是送出（以前會在打字打到一半就建立資料夾、關掉視窗，
+    // 後面繼續打的字跑到照片區被當成評分快捷鍵）
+    if (composing(ev)) return;
     if (ev.key === "Enter") ev.preventDefault(), void ok();
     else if (ev.key === "Escape") ev.preventDefault(), close();
   });
@@ -3654,6 +3658,7 @@ async function doRename() {
 }
 
 renameInput.addEventListener("keydown", (ev) => {
+  if (composing(ev)) return;
   if (ev.key === "Enter") {
     ev.preventDefault();
     void doRename();
