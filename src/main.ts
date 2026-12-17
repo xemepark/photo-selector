@@ -378,6 +378,22 @@ function sortValue(it: Item): number | string {
   }
 }
 
+/** 排序值相同時的次要順序：依時間排序時再比修改時間 → 拍攝時間，最後都比檔名（id 就是檔名順序） */
+function tieBreak(a: Item, b: Item): number {
+  const timeSort = S.sort === "date" || S.sort === "mtime" || S.sort === "added";
+  if (!timeSort) return a.id - b.id;
+  if (S.sort !== "mtime") {
+    const d = a.mtime - b.mtime;
+    if (d) return d;
+  }
+  if (S.sort !== "date") {
+    const ca = S.meta.get(a.id)?.capture;
+    const cb = S.meta.get(b.id)?.capture;
+    if (ca && cb && ca !== cb) return collator.compare(ca, cb);
+  }
+  return a.id - b.id;
+}
+
 /** 自訂排序用的鍵（含子資料夾時加上子資料夾，避免同名衝突） */
 function orderKey(it: Item): string {
   return it.sub ? `${it.sub}/${it.name}` : it.name;
@@ -464,7 +480,10 @@ function recomputeView() {
     keyed.sort((a, b) => {
       const r =
         typeof a[0] === "number" ? (a[0] as number) - (b[0] as number) : collator.compare(a[0] as string, b[0] as string);
-      return (S.sortDesc ? -r : r) || a[1].id - b[1].id;
+      // 時間一樣（例如整批拷貝進來的照片加入時間相同）：再比修改時間、最後比檔名，
+      // 而且同樣跟著升冪 / 降冪——以前同分時固定照檔名升冪，降冪看起來就像沒有排序
+      const t = r || tieBreak(a[1], b[1]);
+      return S.sortDesc ? -t : t;
     });
     v.splice(0, v.length, ...keyed.map((k) => k[1]));
   }
