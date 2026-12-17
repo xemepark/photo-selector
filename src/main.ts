@@ -3576,6 +3576,10 @@ function newFolder() {
   });
 }
 $("btn-new-folder").addEventListener("click", () => newFolder());
+$("btn-rename-dir").addEventListener("click", () => {
+  if (!S.dir) return toast("請先開啟一個資料夾");
+  renameFolder(S.dir);
+});
 
 /** 按住資料夾拖曳：放到分頁列（「＋」）上就用新分頁開啟 */
 function startFolderDrag(path: string, name: string, down: MouseEvent) {
