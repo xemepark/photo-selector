@@ -1350,7 +1350,12 @@ const folderTree = new FolderTree(
     if (path !== S.dir) void openFolder(path);
   },
   () => S.dir,
+  $("fav-tree"),
 );
+$("fav-add-btn").addEventListener("click", () => {
+  if (!S.dir) return toast("請先開啟一個資料夾");
+  toast(folderTree.addFavorite(S.dir) ? `已把「${folderLabel(S.dir)}」加入我的最愛` : "這個資料夾已經在我的最愛裡");
+});
 
 /** 右鍵選單裡「我的最愛」的項目（mineRoot = 點的是我的最愛最上層那一列） */
 function favMenuItems(path: string, mineRoot = false): [string, string][] {
@@ -1364,7 +1369,7 @@ function favMenuItems(path: string, mineRoot = false): [string, string][] {
 }
 $("tree-refresh").addEventListener("click", () => void folderTree.refresh());
 // 左側資料夾按右鍵：開啟、在新分頁開啟、在 Finder 中開啟、重新命名
-$("folder-tree").addEventListener("contextmenu", (e) => {
+const onTreeContext = (e: MouseEvent) => {
   e.preventDefault();
   const row = (e.target as HTMLElement).closest<HTMLElement>(".tree-row");
   if (!row?.dataset.path) return;
@@ -1384,27 +1389,31 @@ $("folder-tree").addEventListener("contextmenu", (e) => {
   ctxMenu.classList.remove("hidden");
   ctxMenu.style.left = `${Math.min(e.clientX, innerWidth - ctxMenu.offsetWidth - 6)}px`;
   ctxMenu.style.top = `${Math.min(e.clientY, innerHeight - ctxMenu.offsetHeight - 6)}px`;
-});
+};
 // 左側資料夾也可以拖到分頁列的「＋」開新分頁
-$("folder-tree").addEventListener("mousedown", (ev) => {
+const onTreeDown = (ev: MouseEvent) => {
   const row = (ev.target as HTMLElement).closest<HTMLElement>(".tree-row");
   if (!row || ev.button !== 0 || !row.dataset.path) return;
   startFolderDrag(row.dataset.path, row.querySelector(".nm")?.textContent ?? row.dataset.path, ev);
-});
+};
+for (const id of ["folder-tree", "fav-tree"]) {
+  $(id).addEventListener("contextmenu", onTreeContext);
+  $(id).addEventListener("mousedown", onTreeDown);
+}
 $("btn-open").addEventListener("click", pickFolder);
 $("btn-open-2").addEventListener("click", pickFolder);
-// 資料夾區塊收合
-{
-  const sec = $("folder-tree").closest("section")!;
+// 我的最愛、資料夾區塊收合
+for (const [treeId, group] of [["folder-tree", "folders"], ["fav-tree", "favs"]] as const) {
+  const sec = $(treeId).closest("section")!;
   sec.classList.add("folder-sec");
   const h3 = sec.querySelector("h3")!;
   h3.classList.add("fg-head");
   h3.insertAdjacentHTML("afterbegin", `<svg class="fg-chev" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
-  const apply = () => sec.classList.toggle("folded", collapsedGroups.has("folders"));
+  const apply = () => sec.classList.toggle("folded", collapsedGroups.has(group));
   apply();
   h3.addEventListener("click", (e) => {
     if ((e.target as HTMLElement).closest("button")) return;
-    toggleGroup("folders");
+    toggleGroup(group);
     apply();
   });
 }

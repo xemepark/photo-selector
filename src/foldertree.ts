@@ -68,8 +68,11 @@ export class FolderTree {
     private onOpen: (path: string, ev?: MouseEvent) => void,
     /** 目前開啟的資料夾（「＋」加入我的最愛用） */
     private currentDir: () => string = () => this.current,
+    /** 「我的最愛」獨立顯示的地方（不跟著資料夾樹捲動，永遠看得到）；沒有就放在資料夾樹最上面 */
+    private favEl?: HTMLElement,
   ) {
     el.addEventListener("click", (ev) => this.onClick(ev));
+    favEl?.addEventListener("click", (ev) => this.onClick(ev));
     this.loadMine();
   }
 
@@ -286,8 +289,16 @@ export class FolderTree {
         ${closed ? "" : nodes.length ? nodes.map((n) => this.nodeHtml(n, 0, mine)).join("") : `<div class="tree-note fav-empty">${empty}</div>`}`;
     };
     const scroll = this.el.scrollTop;
+    const favEmpty = "按上方「＋ 加入目前資料夾」，或在資料夾上按右鍵「加入我的最愛」";
+    if (this.favEl) {
+      const fs = this.favEl.scrollTop;
+      this.favEl.innerHTML = this.mine.length
+        ? this.mine.map((n) => this.nodeHtml(n, 0, true)).join("")
+        : `<div class="tree-note fav-empty">${favEmpty}</div>`;
+      this.favEl.scrollTop = fs;
+    }
     this.el.innerHTML =
-      section("mine", "我的最愛", this.mine, `<button class="fav-add" data-act="add-fav" title="把目前開啟的資料夾加入我的最愛">＋</button>`, "按「＋」加入目前的資料夾，或在資料夾上按右鍵「加入我的最愛」") +
+      (this.favEl ? "" : section("mine", "我的最愛", this.mine, `<button class="fav-add" data-act="add-fav" title="把目前開啟的資料夾加入我的最愛">＋</button>`, favEmpty)) +
       section("fav", "常用", this.favs) +
       section("vol", "裝置", this.vols);
     this.el.scrollTop = scroll;

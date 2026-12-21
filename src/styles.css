@@ -721,3 +721,6 @@ body.inner-dragging, body.inner-dragging * { cursor: grabbing !important; }
 }
 .drop-ask-list span { display: flex; flex-direction: column; gap: 2px; }
 .drop-ask-list small { color: var(--muted); font-size: 12px; }
+
+/* ---------- 我的最愛：獨立一區，不跟資料夾樹一起捲動 ---------- */
+.fav-tree { max-height: 22vh; min-height: 28px; }
