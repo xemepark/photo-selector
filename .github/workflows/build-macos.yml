@@ -457,3 +457,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload beta "$EXE_NAME" Photo-Selector-Windows-setup.exe --clobber -R "$GITHUB_REPOSITORY"
+
+  # ---------------------------------------------------------------- 三個版本合成一個 zip
+  # 固定網址 releases/download/beta/Photo-Selector-all.zip：一次下載 Mac 通用版、舊款 Intel Mac 版、Windows 版
+  beta-bundle:
+    if: github.ref_type == 'branch'
+    needs: [beta, beta-legacy, beta-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 合成 zip 並附加到測試版下載連結
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAMP: ${{ needs.beta.outputs.stamp }}
+        run: |
+          D="Photo-Selector-Ver.${STAMP}"
+          mkdir "$D"
+          gh release download beta -R "$GITHUB_REPOSITORY" -D "$D" \
+            -p Photo-Selector-mac-universal.dmg -p Photo-Selector-Intel-macOS10.15.dmg -p Photo-Selector-Windows-setup.exe
+          printf '%s\r\n' \
+            "小日子寫真館 測試版 Ver.${STAMP}" \
+            "" \
+            "Photo-Selector-mac-universal.dmg      Mac（Apple Silicon 與 Intel，macOS 11 以上）" \
+            "Photo-Selector-Intel-macOS10.15.dmg   舊款 Intel Mac（macOS 10.15 Catalina）" \
+            "Photo-Selector-Windows-setup.exe      Windows 10 / 11" \
+            > "$D/請先看我-選哪一個.txt"
+          # 安裝檔本身已經壓縮過，zip 只打包不再壓縮（快很多、大小幾乎一樣）
+          zip -0 -r Photo-Selector-all.zip "$D"
+          cp Photo-Selector-all.zip "Photo-Selector-all-Ver.${STAMP}.zip"
+          ls -lh Photo-Selector-all*.zip
+          gh release upload beta Photo-Selector-all.zip "Photo-Selector-all-Ver.${STAMP}.zip" --clobber -R "$GITHUB_REPOSITORY"

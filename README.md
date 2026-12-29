@@ -29,6 +29,11 @@
 - 安裝檔沒有數位簽章，Windows 可能顯示「Windows 已保護您的電腦」：按 **「其他資訊」→「仍要執行」**。
 - 截圖標註（Ctrl+Shift+S）使用 Windows 內建的剪取工具框選；拷貝圖片、用 Photoshop 開啟也都可以用。iCloud 下載只在 Mac 上有。
 
+### 三個版本一次下載
+
+Mac 通用版、舊款 Intel Mac 版、Windows 版打包成一個 zip（裡面附「請先看我-選哪一個.txt」）：
+https://github.com/xemepark/photo-selector/releases/download/beta/Photo-Selector-all.zip
+
 ### 自動編譯
 
 `.github/workflows/build-macos.yml` 會在每次推送時，用 GitHub 的 Mac 主機編譯通用版 `.dmg`
