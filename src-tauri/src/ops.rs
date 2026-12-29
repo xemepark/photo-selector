@@ -13,6 +13,8 @@ pub struct TransferResult {
     pub failed: Vec<String>,
     /// 產生的檔案（給「在 Finder 中顯示」選取用）
     pub files: Vec<String>,
+    /// 移到垃圾桶的檔案：[原本的路徑, 在垃圾桶裡的路徑]（給「復原」放回原處用；Windows 不需要第二個，留空）
+    pub trashed: Vec<[String; 2]>,
 }
 
 /// 文字檔的附屬檔（notes.txt.xmp）：回傳它所屬檔案在 files 裡的位置
@@ -75,13 +77,6 @@ fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
 pub fn trash_items(items: &[&Item]) -> TransferResult {
     let mut res = TransferResult::default();
     #[allow(unused_mut)]
-    let mut ctx = trash::TrashContext::default();
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        ctx.set_delete_method(DeleteMethod::NsFileManager);
-    }
-    #[allow(unused_mut)]
     let mut retry: Vec<(&Item, Vec<PathBuf>, String)> = Vec::new();
     for it in items {
         let paths: Vec<PathBuf> = it.all_paths().into_iter().filter(|p| p.exists()).collect();
@@ -89,36 +84,55 @@ pub fn trash_items(items: &[&Item]) -> TransferResult {
             res.done += 1; // 檔案已經不在了，視同已刪除
             continue;
         }
-        match ctx.delete_all(&paths) {
-            Ok(()) => res.done += 1,
-            Err(e) => {
+        let mut err: Option<String> = None;
+        for p in &paths {
+            match trash_one(p) {
+                Ok(at) => res.trashed.push([p.to_string_lossy().into_owned(), at]),
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        match err {
+            None => res.done += 1,
+            Some(e) => {
                 // 部分檔案可能已經移走，只重試還在的
                 let left: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
                 if left.is_empty() {
                     res.done += 1;
                 } else {
-                    retry.push((it, left, e.to_string()));
+                    retry.push((it, left, e));
                 }
             }
         }
     }
     #[cfg(target_os = "macos")]
     if !retry.is_empty() {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        let mut finder = trash::TrashContext::default();
-        finder.set_delete_method(DeleteMethod::Finder);
         // 一次交給 Finder，只會跳一次權限詢問、速度也快
         let all: Vec<PathBuf> = retry.iter().flat_map(|(_, p, _)| p.clone()).collect();
-        let batch_ok = finder.delete_all(&all).is_ok();
+        let (batch_ok, at) = finder_trash(&all);
+        for (p, a) in all.iter().zip(at) {
+            if !p.exists() {
+                res.trashed.push([p.to_string_lossy().into_owned(), a]);
+            }
+        }
         let mut still = Vec::new();
         for (it, paths, e) in retry {
             let left: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
             if left.is_empty() {
                 res.done += 1;
             } else if !batch_ok {
-                match finder.delete_all(&left) {
-                    Ok(()) => res.done += 1,
-                    Err(e2) => still.push((it, format!("{e}；{e2}"))),
+                let (ok, at) = finder_trash(&left);
+                for (p, a) in left.iter().zip(at) {
+                    if !p.exists() {
+                        res.trashed.push([p.to_string_lossy().into_owned(), a]);
+                    }
+                }
+                if ok && left.iter().all(|p| !p.exists()) {
+                    res.done += 1;
+                } else {
+                    still.push((it, format!("{e}；Finder 也無法移到垃圾桶")));
                 }
             } else {
                 still.push((it, e));
@@ -133,6 +147,139 @@ pub fn trash_items(items: &[&Item]) -> TransferResult {
         res.failed.push(format!("{}：{}", it.name, friendly_trash_error(&e)));
     }
     res
+}
+
+/// 把一個檔案移到垃圾桶，回傳它在垃圾桶裡的路徑（macOS；其他系統回傳空字串，復原時再從垃圾桶清單找）
+#[cfg(target_os = "macos")]
+fn trash_one(p: &Path) -> Result<String, String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+    let mut out = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut out))
+        .map_err(|e| format!("While deleting '{}', `trashItemAtURL` failed: {e}", p.display()))?;
+    Ok(out.and_then(|u| u.path()).map(|s| s.to_string()).unwrap_or_default())
+}
+#[cfg(not(target_os = "macos"))]
+fn trash_one(p: &Path) -> Result<String, String> {
+    trash::delete(p).map(|_| String::new()).map_err(|e| e.to_string())
+}
+
+/// 請 Finder 把檔案移到垃圾桶（受保護的資料夾用）。回傳是否成功，以及每個檔案在垃圾桶裡的路徑（拿不到就是空字串）
+#[cfg(target_os = "macos")]
+fn finder_trash(paths: &[PathBuf]) -> (bool, Vec<String>) {
+    let list = paths
+        .iter()
+        .map(|p| format!("\"{}\"", p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let script = format!(
+        "set out to {{}}\ntell application \"Finder\"\nrepeat with p in {{{list}}}\ntry\nset r to delete (POSIX file (contents of p) as alias)\nset end of out to POSIX path of (r as alias)\non error\nset end of out to \"\"\nend try\nend repeat\nend tell\nset AppleScript's text item delimiters to linefeed\nreturn out as text"
+    );
+    match std::process::Command::new("osascript").arg("-e").arg(script).output() {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout);
+            let mut v: Vec<String> = text.trim_end_matches('\n').split('\n').map(|s| s.to_string()).collect();
+            v.resize(paths.len(), String::new());
+            (true, v)
+        }
+        _ => (false, vec![String::new(); paths.len()]),
+    }
+}
+
+/// 復原刪除：把垃圾桶裡的檔案放回原處。原處已經有同名檔案就不覆蓋
+pub fn restore_trashed(pairs: &[[String; 2]]) -> TransferResult {
+    let mut res = TransferResult::default();
+    let mut todo: Vec<&[String; 2]> = Vec::new();
+    for pr in pairs {
+        let orig = Path::new(&pr[0]);
+        if orig.exists() {
+            res.failed.push(format!("{}：原來的位置已經有同名檔案", file_name(orig)));
+        } else {
+            todo.push(pr);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    for pr in todo {
+        let (orig, at) = (Path::new(&pr[0]), Path::new(&pr[1]));
+        if pr[1].is_empty() || !at.exists() {
+            res.failed.push(format!("{}：在垃圾桶裡找不到（可能已經清空），請到垃圾桶手動放回", file_name(orig)));
+            continue;
+        }
+        if let Some(d) = orig.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        match fs::rename(at, orig).or_else(|_| finder_move_back(at, orig)) {
+            Ok(()) => {
+                res.done += 1;
+                res.files.push(pr[0].clone());
+            }
+            Err(e) => res.failed.push(format!("{}：{e}", file_name(orig))),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let listed = match trash::os_limited::list() {
+            Ok(l) => l,
+            Err(e) => {
+                for pr in todo {
+                    res.failed.push(format!("{}：讀不到垃圾桶（{e}）", file_name(Path::new(&pr[0]))));
+                }
+                return res;
+            }
+        };
+        let mut pick = Vec::new();
+        for pr in todo {
+            let orig = PathBuf::from(&pr[0]);
+            // 同一個位置刪過好幾次：放回最近刪掉的那一個
+            let hit = listed
+                .iter()
+                .filter(|t| t.original_path() == orig)
+                .max_by_key(|t| t.time_deleted)
+                .cloned();
+            match hit {
+                Some(t) => {
+                    pick.push(t);
+                    res.files.push(pr[0].clone());
+                }
+                None => res.failed.push(format!("{}：在垃圾桶裡找不到（可能已經清空），請到垃圾桶手動放回", file_name(&orig))),
+            }
+        }
+        let n = pick.len();
+        match trash::os_limited::restore_all(pick) {
+            Ok(()) => res.done += n,
+            Err(e) => {
+                res.files.clear();
+                res.failed.push(format!("放回原處失敗：{e}"));
+            }
+        }
+    }
+    res
+}
+
+#[cfg(target_os = "macos")]
+fn finder_move_back(at: &Path, orig: &Path) -> io::Result<()> {
+    let q = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let dir = orig.parent().unwrap_or(Path::new("/"));
+    let script = format!(
+        "tell application \"Finder\"\nset r to move (POSIX file \"{}\" as alias) to (POSIX file \"{}\" as alias)\nreturn POSIX path of (r as alias)\nend tell",
+        q(at),
+        q(dir)
+    );
+    let o = std::process::Command::new("osascript").arg("-e").arg(script).output()?;
+    if !o.status.success() {
+        return Err(io::Error::other(format!("Finder 無法放回：{}", String::from_utf8_lossy(&o.stderr).trim())));
+    }
+    // Finder 放回來時用的是垃圾桶裡的名字（同名時垃圾桶會改名），改回原來的檔名
+    let back = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim().trim_end_matches('/'));
+    if back != orig && back.exists() {
+        fs::rename(&back, orig)?;
+    }
+    Ok(())
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn friendly_trash_error(e: &str) -> String {
@@ -291,11 +438,26 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 /// 把整個資料夾（連同裡面的檔案）移到垃圾桶
-pub fn trash_folder(path: &Path) -> Result<(), String> {
+/// 回傳 [原本的路徑, 在垃圾桶裡的路徑]，給「復原」放回原處用
+pub fn trash_folder(path: &Path) -> Result<Vec<[String; 2]>, String> {
     if !path.is_dir() {
         return Err("找不到這個資料夾".into());
     }
-    trash_paths(&[path.to_path_buf()])
+    let orig = path.to_string_lossy().into_owned();
+    match trash_one(path) {
+        Ok(at) => Ok(vec![[orig, at]]),
+        #[allow(unused_variables)]
+        Err(e) => {
+            #[cfg(target_os = "macos")]
+            {
+                let (ok, at) = finder_trash(&[path.to_path_buf()]);
+                if ok && !path.exists() {
+                    return Ok(vec![[orig, at.into_iter().next().unwrap_or_default()]]);
+                }
+            }
+            Err(friendly_trash_error(&e))
+        }
+    }
 }
 
 /// 把檔案移到垃圾桶（macOS 被隱私權保護擋下時改請 Finder 代勞）

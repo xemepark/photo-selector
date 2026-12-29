@@ -460,7 +460,7 @@ fn existing_ancestor(path: String) -> Option<String> {
 
 /// 把資料夾移到垃圾桶
 #[tauri::command]
-async fn trash_folder(path: String) -> Result<(), String> {
+async fn trash_folder(path: String) -> Result<Vec<[String; 2]>, String> {
     tauri::async_runtime::spawn_blocking(move || ops::trash_folder(&PathBuf::from(path))).await.map_err(|e| e.to_string())?
 }
 
@@ -901,6 +901,12 @@ async fn delete_items(core: CoreState<'_>, session: u64, ids: Vec<u32>) -> Resul
     Ok(ops::trash_items(&items))
 }
 
+/// 復原刪除：把剛移到垃圾桶的檔案放回原處（[原本的路徑, 在垃圾桶裡的路徑]）
+#[tauri::command]
+async fn restore_trashed(pairs: Vec<[String; 2]>) -> Result<ops::TransferResult, String> {
+    tauri::async_runtime::spawn_blocking(move || ops::restore_trashed(&pairs)).await.map_err(|e| e.to_string())
+}
+
 /// 狀態列顯示的檔案資訊
 #[tauri::command]
 async fn file_info(core: CoreState<'_>, session: u64, id: u32) -> Result<fileinfo::FileInfo, String> {
@@ -1063,7 +1069,7 @@ async fn make_zip(
             let _ = app.emit("zip-progress", ZipProgress { done, total });
         })
         .map_err(|e| format!("{e:#}"))?;
-        Ok(ops::TransferResult { done: r.done, failed: r.failed, files: vec![] })
+        Ok(ops::TransferResult { done: r.done, failed: r.failed, files: vec![], trashed: vec![] })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1668,6 +1674,7 @@ pub fn run() {
             rename_folder,
             set_folder_rating,
             trash_folder,
+            restore_trashed,
             existing_ancestor,
             download_cloud,
             video_src,

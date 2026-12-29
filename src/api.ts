@@ -81,6 +81,8 @@ export interface TransferResult {
   failed: string[];
   /** 產生的檔案（在 Finder 中選取用） */
   files?: string[];
+  /** 移到垃圾桶的檔案：[原本的路徑, 在垃圾桶裡的路徑]（給「復原」用） */
+  trashed?: [string, string][];
 }
 
 export interface FileInfo {
@@ -141,7 +143,7 @@ export const api = {
   createFolder: (dir: string, name: string) => invoke<string>("create_folder", { dir, name }),
   renameFolder: (path: string, name: string) => invoke<string>("rename_folder", { path, name }),
   setFolderRating: (path: string, rating: number) => invoke<void>("set_folder_rating", { path, rating }),
-  trashFolder: (path: string) => invoke<void>("trash_folder", { path }),
+  trashFolder: (path: string) => invoke<[string, string][]>("trash_folder", { path }),
   existingAncestor: (path: string) => invoke<string | null>("existing_ancestor", { path }),
   videoSrc: (session: number, id: number) => invoke<string>("video_src", { session, id }).then((p) => convertFileSrc(p)),
   captureScreen: () => invoke<string | null>("capture_screen"),
@@ -166,6 +168,7 @@ export const api = {
   transfer: (session: number, ids: number[], dest: string, mode: "copy" | "move", applyEdits = true) =>
     invoke<TransferResult>("transfer", { session, ids, dest, mode, applyEdits }),
   deleteItems: (session: number, ids: number[]) => invoke<TransferResult>("delete_items", { session, ids }),
+  restoreTrashed: (pairs: [string, string][]) => invoke<TransferResult>("restore_trashed", { pairs }),
   batchRename: (
     session: number,
     entries: { id: number; stem: string }[],

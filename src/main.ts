@@ -1748,7 +1748,7 @@ async function deleteTargets() {
   const what = ids.length === 1 ? `「${S.items[ids[0]].name}」` : `${ids.length} 張照片`;
   if (confirmDelete.checked) {
     const extra = files > ids.length ? `（含配對的 RAW/JPEG，共 ${files} 個檔案）` : "";
-    const ok = await ask(`把${what}${extra}移到垃圾桶？\n需要時可以從垃圾桶復原。`, {
+    const ok = await ask(`把${what}${extra}移到垃圾桶？\n刪錯了可以按 ${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"} 或「↶ 復原」放回原處。`, {
       title: "刪除照片",
       kind: "warning",
       okLabel: "移到垃圾桶",
@@ -1762,6 +1762,10 @@ async function deleteTargets() {
     const failedNames = new Set(r.failed.map((f) => f.split("：")[0]));
     const gone = ids.filter((id) => !failedNames.has(S.items[id].name));
     gone.forEach((id) => S.removed.add(id));
+    // 記下垃圾桶裡的位置，按「復原」就能放回原處
+    if (gone.length && r.trashed?.length) {
+      pushUndo({ session: S.session, field: "delete", ids: gone, pairs: r.trashed });
+    }
     // 停在同一個資料夾，焦點移到原本位置的下一張（recomputeView 會處理）
     if (S.loupe && !live().length) closeLoupe();
     update({ resetGrid: true }); // 重新排版（保留捲動位置）
@@ -1781,7 +1785,7 @@ async function deleteTargets() {
         10000,
       );
     }
-    else toast(`已將${what}移到垃圾桶`, 2000);
+    else toast(`已將${what}移到垃圾桶（按 ${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"} 或「↶ 復原」可以放回）`, 3500);
   } catch (e) {
     toast(`刪除失敗：${e}`);
   } finally {
@@ -1803,7 +1807,10 @@ function targets(): number[] {
 }
 
 /** 復原（⌘Z / Ctrl+Z、工具列「↶ 復原」）：一步一步退回星號、拒絕、色彩標籤的修改。換資料夾就清空 */
-type UndoStep = { session: number; field: "rating" | "label"; prev: [number, number | string | null][] };
+type UndoStep =
+  | { session: number; field: "rating" | "label"; prev: [number, number | string | null][] }
+  | { session: number; field: "delete"; ids: number[]; pairs: [string, string][] }
+  | { session: number; field: "folder"; name: string; pairs: [string, string][] };
 const undoStack: UndoStep[] = [];
 function pushUndo(step: UndoStep) {
   undoStack.push(step);
@@ -1815,13 +1822,15 @@ function updateUndoButton() {
   if (!b) return;
   const n = undoStack.filter((u) => u.session === S.session).length;
   b.disabled = !n;
-  b.title = n ? `復原上一步的星號 / 標籤修改（${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"}），還可以復原 ${n} 步` : "沒有可以復原的星號 / 標籤修改";
+  b.title = n ? `復原上一步的星號 / 標籤修改或刪除（${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"}），還可以復原 ${n} 步` : "沒有可以復原的動作";
 }
 async function undo() {
   while (undoStack.length && undoStack[undoStack.length - 1].session !== S.session) undoStack.pop();
   const step = undoStack.pop();
   updateUndoButton();
-  if (!step) return toast("沒有可以復原的星號 / 標籤修改", 1500);
+  if (!step) return toast("沒有可以復原的動作", 1500);
+  if (step.field === "delete") return void undoDelete(step);
+  if (step.field === "folder") return void undoFolder(step);
   const ids = step.prev.map(([id]) => id).filter((id) => S.items[id] && !S.removed.has(id));
   if (!ids.length) return;
   const now = new Map(ids.map((id) => [id, step.field === "rating" ? metaOf(id).rating : (metaOf(id).label ?? null)] as const));
@@ -1850,6 +1859,55 @@ async function undo() {
     update();
     toast(`復原失敗：${e}`);
   }
+}
+
+/** 復原刪除資料夾：放回原處後重新讀取目前的資料夾 */
+async function undoFolder(step: Extract<UndoStep, { field: "folder" }>) {
+  try {
+    const r = await api.restoreTrashed(step.pairs);
+    if (r.failed.length) return toast(`沒辦法放回資料夾「${step.name}」：${r.failed[0].split("：").slice(1).join("：")}`, 8000);
+  } catch (e) {
+    undoStack.push(step);
+    updateUndoButton();
+    return toast(`復原刪除失敗：${e}`);
+  }
+  await refreshFolder();
+  void folderTree.refresh();
+  toast(`已復原刪除：資料夾「${step.name}」放回原處`, 2000);
+}
+
+/** 復原刪除：把剛才移到垃圾桶的檔案放回原處，照片回到縮圖區並選起來 */
+async function undoDelete(step: Extract<UndoStep, { field: "delete" }>) {
+  let r: Awaited<ReturnType<typeof api.restoreTrashed>>;
+  try {
+    r = await api.restoreTrashed(step.pairs);
+  } catch (e) {
+    undoStack.push(step);
+    updateUndoButton();
+    return toast(`復原刪除失敗：${e}`);
+  }
+  // 這次會話還記得這些照片：檔案放回去之後直接讓它們重新出現（不用重新讀資料夾）
+  const back = new Set((r.files ?? []).map((f) => f.split(/[\\/]/).pop()!));
+  const ids = step.ids.filter((id) => S.items[id]?.files.some((f) => back.has(f)));
+  ids.forEach((id) => S.removed.delete(id));
+  update({ resetGrid: true });
+  const shown = ids.filter((id) => S.viewIndex.has(id));
+  if (shown.length && !S.compare.length && !slideshow.active) {
+    if (shown.length === 1) setFocus(shown[0], false);
+    else {
+      S.focus = shown[0];
+      S.anchor = shown[0];
+      S.selected = new Set(shown);
+      const idx = S.viewIndex.get(shown[0]);
+      if (idx !== undefined) grid.scrollToIndex(idx);
+      grid.refresh();
+      renderStatus();
+    }
+  }
+  const what = ids.length === 1 ? `「${S.items[ids[0]].name}」` : `${ids.length} 張照片`;
+  if (r.failed.length)
+    toast(`${ids.length ? `已放回${what}；` : ""}有 ${r.failed.length} 個檔案沒辦法放回：${r.failed.slice(0, 2).join("、")}`, 8000);
+  else toast(`已復原刪除：${what}放回原處`, 2000);
 }
 
 function setLocal(id: number, patch: Partial<Meta>) {
@@ -3637,7 +3695,7 @@ async function deleteFolder(path: string) {
   const d = S.subdirs.find((x) => x.path === path);
   if (!d || deletingFolder) return;
   if (confirmDelete.checked) {
-    const ok = await ask(`把資料夾「${d.name}」連同裡面所有的檔案移到垃圾桶？\n需要時可以從垃圾桶復原。`, {
+    const ok = await ask(`把資料夾「${d.name}」連同裡面所有的檔案移到垃圾桶？\n刪錯了可以按 ${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"} 或「↶ 復原」放回原處。`, {
       title: "刪除資料夾",
       kind: "warning",
       okLabel: "移到垃圾桶",
@@ -3647,7 +3705,8 @@ async function deleteFolder(path: string) {
   }
   deletingFolder = true;
   try {
-    await api.trashFolder(path);
+    const pairs = await api.trashFolder(path);
+    if (pairs.length) pushUndo({ session: S.session, field: "folder", name: d.name, pairs });
     S.subdirs = S.subdirs.filter((x) => x.path !== path);
     // 其他分頁開著這個資料夾（或它裡面的資料夾）：改成顯示目前這個資料夾（被刪資料夾的上一層）
     const inside = (p: string) => p === path || p.startsWith(path.endsWith("/") || path.endsWith("\\") ? path : path + (path.includes("\\") && !path.includes("/") ? "\\" : "/"));
@@ -3664,7 +3723,7 @@ async function deleteFolder(path: string) {
     }
     update();
     void folderTree.refresh();
-    toast(`已將資料夾「${d.name}」移到垃圾桶`, 2000);
+    toast(`已將資料夾「${d.name}」移到垃圾桶（按 ${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"} 或「↶ 復原」可以放回）`, 3500);
   } catch (e) {
     toast(`無法刪除資料夾「${d.name}」：${e}`, 8000);
   } finally {
