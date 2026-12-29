@@ -343,8 +343,20 @@ function matchesSearch(name: string, extra: string[] = []) {
   return [name, ...extra].some((s) => s.toLowerCase().includes(searchText));
 }
 
-function passes(it: Item) {
+/** 在大圖、比較、幻燈片裡改了星號 / 標籤而不再符合篩選的照片：先留在畫面上，離開大圖後才隱藏
+ *（以前會被立刻篩掉，大圖還停在那張、資訊卻換成下一張，張數也跟著變少，客戶看不懂） */
+const stick = new Set<number>();
+function holdIfViewing(ids: number[]) {
+  if (S.loupe || S.compare.length || slideshow.active) ids.forEach((id) => stick.add(id));
+}
+function releaseStick() {
+  if (!stick.size) return;
+  stick.clear();
+  update();
+}
+function passes(it: Item, ignoreStick = false) {
   if (S.removed.has(it.id)) return false;
+  if (!ignoreStick && stick.has(it.id)) return true;
   if (searchText && !matchesSearch(it.name, [...it.files, it.sub ?? ""])) return false;
   for (const k of FILTER_KEYS) {
     const f = S.filters[k];
@@ -472,7 +484,7 @@ function markInsert(m: { cell: HTMLElement; after: boolean } | null) {
 
 function recomputeView() {
   const oldIdx = S.focus !== null ? (S.viewIndex.get(S.focus) ?? 0) : 0;
-  const v = S.items.filter(passes);
+  const v = S.items.filter((it) => passes(it));
   if (S.sort === "name") {
     if (S.sortDesc) v.reverse();
   } else {
@@ -599,11 +611,13 @@ $("filters").addEventListener("click", (ev) => {
   const set = S.filters[row.dataset.k as FilterKey];
   const v = row.dataset.v!;
   set.has(v) ? set.delete(v) : set.add(v);
+  stick.clear();
   update({ resetGrid: true });
 });
 $("btn-clear-filter").addEventListener("click", () => {
   for (const k of FILTER_KEYS) S.filters[k].clear();
   setSearch("");
+  stick.clear();
   update({ resetGrid: true });
 });
 
@@ -640,6 +654,7 @@ let pendingUpdate = 0;
 /** 重新計算檢視並重畫。resetGrid = 排序或篩選改變，需要重新配置格子 */
 function update(opts: { resetGrid?: boolean } = {}) {
   updatePrivateButton();
+  updateUndoButton();
   recomputeView();
   // 子資料夾排在照片前面（也依評等 / 標籤 / 檔案類型篩選）
   grid.setFolders(visibleFolders());
@@ -804,6 +819,7 @@ function trackWrite<T>(p: Promise<T>): Promise<T> {
 
 async function openFolder(path: string, quiet = false): Promise<boolean> {
   if (pendingWrites.size) await Promise.allSettled([...pendingWrites]);
+  stick.clear();
   let res: OpenResult;
   try {
     res = await api.openFolder(path, S.recursive);
@@ -1051,6 +1067,7 @@ function captureTab(): TabState {
 
 /** 開完資料夾後，還原分頁記住的選取、篩選、排序與捲動 */
 function restoreTab(t: TabState) {
+  stick.clear();
   const byName = new Map(S.items.map((it) => [it.name, it.id]));
   for (const k of FILTER_KEYS) S.filters[k] = new Set(t.filters?.[k] ?? []);
   if (t.sort) {
@@ -1785,6 +1802,56 @@ function targets(): number[] {
   return S.focus !== null ? [S.focus] : [];
 }
 
+/** 復原（⌘Z / Ctrl+Z、工具列「↶ 復原」）：一步一步退回星號、拒絕、色彩標籤的修改。換資料夾就清空 */
+type UndoStep = { session: number; field: "rating" | "label"; prev: [number, number | string | null][] };
+const undoStack: UndoStep[] = [];
+function pushUndo(step: UndoStep) {
+  undoStack.push(step);
+  if (undoStack.length > 200) undoStack.shift();
+  updateUndoButton();
+}
+function updateUndoButton() {
+  const b = document.getElementById("btn-undo") as HTMLButtonElement | null;
+  if (!b) return;
+  const n = undoStack.filter((u) => u.session === S.session).length;
+  b.disabled = !n;
+  b.title = n ? `復原上一步的星號 / 標籤修改（${IS_MAC_UI ? "⌘Z" : "Ctrl+Z"}），還可以復原 ${n} 步` : "沒有可以復原的星號 / 標籤修改";
+}
+async function undo() {
+  while (undoStack.length && undoStack[undoStack.length - 1].session !== S.session) undoStack.pop();
+  const step = undoStack.pop();
+  updateUndoButton();
+  if (!step) return toast("沒有可以復原的星號 / 標籤修改", 1500);
+  const ids = step.prev.map(([id]) => id).filter((id) => S.items[id] && !S.removed.has(id));
+  if (!ids.length) return;
+  const now = new Map(ids.map((id) => [id, step.field === "rating" ? metaOf(id).rating : (metaOf(id).label ?? null)] as const));
+  const byValue = new Map<number | string | null, number[]>();
+  for (const [id, v] of step.prev) if (ids.includes(id)) byValue.set(v, [...(byValue.get(v) ?? []), id]);
+  for (const [v, g] of byValue) g.forEach((id) => setLocal(id, step.field === "rating" ? { rating: v as number } : { label: v as string | null }));
+  holdIfViewing(ids);
+  update();
+  if (!S.compare.length && !slideshow.active) {
+    if (ids.length === 1) setFocus(ids[0], false);
+    else if (!S.loupe) {
+      S.focus = ids[0];
+      S.selected = new Set(ids.filter((id) => S.viewIndex.has(id)));
+      const idx = S.viewIndex.get(ids[0]);
+      if (idx !== undefined) grid.scrollToIndex(idx);
+      grid.refresh();
+      renderStatus();
+    }
+  }
+  toast(`已復原 ${ids.length} 張照片的${step.field === "rating" ? "星號" : "標籤"}`, 1500);
+  try {
+    for (const [v, g] of byValue)
+      await trackWrite(step.field === "rating" ? api.setRating(S.session, g, v as number) : api.setLabel(S.session, g, v as string | null));
+  } catch (e) {
+    now.forEach((v, id) => setLocal(id, step.field === "rating" ? { rating: v as number } : { label: v as string | null }));
+    update();
+    toast(`復原失敗：${e}`);
+  }
+}
+
 function setLocal(id: number, patch: Partial<Meta>) {
   Object.assign(metaOf(id), patch);
   S.overrides.set(id, { ...(S.overrides.get(id) ?? {}), ...patch });
@@ -1797,13 +1864,19 @@ async function applyRating(rating: number | "toggle-reject") {
   if (rating === "toggle-reject") value = ids.every((id) => metaOf(id).rating < 0) ? 0 : -1;
   else value = rating;
   const prev = ids.map((id) => [id, metaOf(id).rating] as const);
+  if (prev.every(([, r]) => r === value)) return void afterEdit(advanceTarget(ids));
   const advanceTo = advanceTarget(ids);
+  const step: UndoStep = { session: S.session, field: "rating", prev: prev.map(([id, r]) => [id, r]) };
+  pushUndo(step);
+  holdIfViewing(ids);
   ids.forEach((id) => setLocal(id, { rating: value }));
   afterEdit(advanceTo);
   try {
     await trackWrite(api.setRating(S.session, ids, value));
   } catch (e) {
     prev.forEach(([id, r]) => setLocal(id, { rating: r }));
+    undoStack.splice(undoStack.indexOf(step) >>> 0, 1);
+    updateUndoButton();
     update();
     toast(`寫入評等失敗：${e}`);
   }
@@ -1816,12 +1889,17 @@ async function applyLabel(key: LabelKey) {
   const value = ids.every((id) => labelKey(metaOf(id).label) === key) ? null : labelName(key);
   const prev = ids.map((id) => [id, metaOf(id).label ?? null] as const);
   const advanceTo = advanceTarget(ids);
+  const step: UndoStep = { session: S.session, field: "label", prev: prev.map(([id, l]) => [id, l]) };
+  pushUndo(step);
+  holdIfViewing(ids);
   ids.forEach((id) => setLocal(id, { label: value }));
   afterEdit(advanceTo);
   try {
     await trackWrite(api.setLabel(S.session, ids, value));
   } catch (e) {
     prev.forEach(([id, l]) => setLocal(id, { label: l }));
+    undoStack.splice(undoStack.indexOf(step) >>> 0, 1);
+    updateUndoButton();
     update();
     toast(`寫入標籤失敗：${e}`);
   }
@@ -1908,6 +1986,7 @@ function closeLoupe() {
   clearImg(loupeImg);
   faceLayer.innerHTML = "";
   gridEl.focus();
+  releaseStick();
 }
 
 const loupeText = $("loupe-text");
@@ -2077,6 +2156,7 @@ function renderLoupeInfo() {
     `<span class="stars${(m?.rating ?? 0) < 0 ? " rej" : ""}">${stars(m?.rating ?? 0)}</span>` +
     (lc ? `<span class="dot" style="background:${lc}"></span>` : "") +
     cull.badges(it.id) +
+    (stick.has(it.id) && !passes(it, true) ? `<span class="stick-note" title="這張已經不符合左邊的篩選條件；先留著讓你看清楚，離開大圖後就會隱藏">不符合篩選・離開大圖後隱藏</span>` : "") +
     `<span class="muted">${[m?.shutter, m?.aperture && `f/${m.aperture}`, m?.iso && `ISO ${m.iso}`, m?.focal && `${m.focal}mm`]
       .filter(Boolean)
       .join(" · ")}</span>`;
@@ -2277,6 +2357,7 @@ function closeCompare() {
   compareEl.classList.add("hidden");
   $("compare-grid").innerHTML = "";
   gridEl.focus();
+  releaseStick();
 }
 
 function renderCompare(rebuild: boolean) {
@@ -2636,6 +2717,22 @@ function composing(ev: KeyboardEvent): boolean {
   return ev.isComposing || ev.keyCode === 229 || ev.key === "Process";
 }
 
+/** 照片區的快捷鍵不管目前是中文還是英文輸入法都要能用：注音模式下按 1 送來的是「ㄅ」或組字中的訊號，
+ *  這時改看實體按鍵的位置（ev.code）。只在焦點不是文字輸入框時才會用到，所以打字命名不會被當成評分 */
+function physicalKey(ev: KeyboardEvent): string | null {
+  const c = ev.code;
+  let m = /^(?:Digit|Numpad)([0-9])$/.exec(c);
+  if (m) return ev.shiftKey ? null : m[1];
+  m = /^Key([A-Z])$/.exec(c);
+  if (m) return ev.shiftKey ? m[1] : m[1].toLowerCase();
+  const named: Record<string, string> = {
+    Space: " ", Enter: "Enter", NumpadEnter: "Enter", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", Tab: "Tab",
+    ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", Home: "Home", End: "End",
+    PageUp: "PageUp", PageDown: "PageDown", BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", NumpadAdd: "+", NumpadSubtract: "-",
+  };
+  return named[c] ?? null;
+}
+
 document.addEventListener("keydown", (ev) => {
   // 調整視窗開著時，按鍵全部交給它（包含焦點在滑桿上時的 Esc / Enter）
   if (editor.isOpen) {
@@ -2653,9 +2750,19 @@ document.addEventListener("keydown", (ev) => {
     gridEl.focus({ preventScroll: true });
   }
   const mod = ev.ctrlKey || ev.metaKey;
-  // 輸入法組字中的按鍵一律不當快捷鍵（以前會把注音的ㄢ、ˇ… 當成 0、3，替選取的照片改評等）
-  if (composing(ev)) return;
-  const k = ev.key;
+  // 中文輸入法（注音、拼音…）開著也能評分、標籤：組字中或送來的是中文字元時，改用實體按鍵判斷。
+  // 走到這裡焦點一定不在文字輸入框（上面 isTyping 已經擋掉），所以不會把打字當成評分
+  let k = ev.key;
+  if (composing(ev) || (k.length === 1 && k.charCodeAt(0) > 0x7e)) {
+    const pk = physicalKey(ev);
+    if (!pk) return;
+    k = pk;
+  }
+  // 復原上一步的星號 / 標籤（⌘Z / Ctrl+Z）
+  if (mod && !ev.shiftKey && !ev.altKey && k.toLowerCase() === "z" && !textEditor.isOpen) {
+    ev.preventDefault();
+    return void undo();
+  }
   // 分頁：⌘1–9 切換、⌃Tab / ⌃⇧Tab 下一個 / 上一個、⌘T 新增、⌘W 關閉（macOS 由選單處理 ⌘T / ⌘W）
   if (mod && !ev.altKey && /^[1-9]$/.test(k) && tabs.length > 1) {
     ev.preventDefault();
@@ -2818,6 +2925,7 @@ const slideshow = new Slideshow($("slideshow"), {
     );
   },
   onExit: (lastId) => {
+    releaseStick();
     if (lastId !== null && S.viewIndex.has(lastId)) setFocus(lastId, false);
     gridEl.focus();
   },
@@ -3056,6 +3164,10 @@ $("ss-add-music").addEventListener("click", async () => {
   loadDurations();
 });
 $("btn-slideshow").addEventListener("click", openSlideDialog);
+$("btn-undo").addEventListener("click", () => {
+  gridEl.focus({ preventScroll: true });
+  void undo();
+});
 
 // ---------------------------------------------------------------- macOS
 
