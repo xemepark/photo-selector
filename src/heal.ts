@@ -206,7 +206,7 @@ function applySpot(img: ImageData, s: Spot): [number, number, number, number] | 
     if (fill) for (let i = 0; i < src.length; i++) src[i] = fill[i];
     else mirrorFill(data, W, H, alpha, b, src, dst);
   }
-  const corr = s.m !== 2 && !synth ? correction(dst, src, alpha, bw, bh) : null;
+  const corr = synth ? synthCorrection(dst, src, alpha, bw, bh, px.ro) : s.m !== 2 ? correction(dst, src, alpha, bw, bh) : null;
   for (let y = 0; y < bh; y++) {
     for (let x = 0; x < bw; x++) {
       const j = y * bw + x;
@@ -367,6 +367,180 @@ function correction(dst: Float32Array, src: Float32Array, alpha: Float32Array, b
         }
       }
     }
+  }
+  const out = [0, 0, 0];
+  return (x: number, y: number) => {
+    const fx = Math.min(gw - 1, Math.max(0, (x + 0.5) / cell - 0.5));
+    const fy = Math.min(gh - 1, Math.max(0, (y + 0.5) / cell - 0.5));
+    const ax = Math.floor(fx);
+    const ay = Math.floor(fy);
+    const bx = Math.min(gw - 1, ax + 1);
+    const by = Math.min(gh - 1, ay + 1);
+    const tx = fx - ax;
+    const ty = fy - ay;
+    for (let k = 0; k < 3; k++) {
+      const a = D[(ay * gw + ax) * 3 + k] * (1 - tx) + D[(ay * gw + bx) * 3 + k] * tx;
+      const b2 = D[(by * gw + ax) * 3 + k] * (1 - tx) + D[(by * gw + bx) * 3 + k] * tx;
+      out[k] = a * (1 - ty) + b2 * ty;
+    }
+    return out;
+  };
+}
+
+/**
+ * 移除的色差修正：合成的內容是從周圍拼來的，整體明暗 / 色調常和洞的邊緣對不上（看起來一塊色斑）。
+ * 粗網格上，橫跨洞邊緣的格子固定為「洞外原圖平均 − 洞內合成平均」，洞內的格子解 Laplace（平滑內插），
+ * 再雙線性內插回每個像素加到合成結果上 → 保留合成的紋理，顏色與四周接上。與 heal.rs SynthCorrection 相同
+ */
+function synthCorrection(dst: Float32Array, src: Float32Array, alpha: Float32Array, bw: number, bh: number, ro: number) {
+  const cell = Math.max(2, Math.round(ro / 5));
+  const gw = Math.ceil(bw / cell);
+  const gh = Math.ceil(bh / cell);
+  const n = gw * gh;
+  const so = new Float64Array(n * 3);
+  const sh = new Float64Array(n * 3);
+  const co = new Float64Array(n);
+  const ch = new Float64Array(n);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const g = Math.floor(y / cell) * gw + Math.floor(x / cell);
+      const j = y * bw + x;
+      if (alpha[j] > 0) {
+        for (let k = 0; k < 3; k++) sh[g * 3 + k] += src[j * 3 + k];
+        ch[g]++;
+      } else {
+        for (let k = 0; k < 3; k++) so[g * 3 + k] += dst[j * 3 + k];
+        co[g]++;
+      }
+    }
+  }
+  // 0 = 洞外（不參與）、1 = 邊緣（固定）、2 = 洞內（要解）
+  const kind = new Uint8Array(n);
+  const D = new Float64Array(n * 3);
+  const minN = Math.max(2, cell * cell * 0.15);
+  const mean = [0, 0, 0];
+  let nf = 0;
+  for (let g = 0; g < n; g++) {
+    if (ch[g] <= 0) continue;
+    if (co[g] >= minN && ch[g] >= minN) {
+      kind[g] = 1;
+      for (let k = 0; k < 3; k++) {
+        D[g * 3 + k] = so[g * 3 + k] / co[g] - sh[g * 3 + k] / ch[g];
+        mean[k] += D[g * 3 + k];
+      }
+      nf++;
+    } else kind[g] = 2;
+  }
+  if (!nf) return null;
+  // 邊緣格子的差若特別大，通常是洞旁邊有別的東西（玩具、邊線）而不是色差：不拿來當依據，免得把那個顏色抹進洞裡
+  const lum = (g: number) => 0.3 * D[g * 3] + 0.59 * D[g * 3 + 1] + 0.11 * D[g * 3 + 2];
+  const ds: number[] = [];
+  for (let g = 0; g < n; g++) if (kind[g] === 1) ds.push(lum(g));
+  ds.sort((a, b) => a - b);
+  const med = ds[ds.length >> 1];
+  const dev = ds.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
+  const tol = Math.max(10, 3 * dev[dev.length >> 1]);
+  for (let g = 0; g < n; g++) {
+    if (kind[g] !== 1 || Math.abs(lum(g) - med) <= tol) continue;
+    kind[g] = 2;
+    for (let k = 0; k < 3; k++) mean[k] -= D[g * 3 + k];
+    nf--;
+  }
+  if (!nf) return null;
+  for (let k = 0; k < 3; k++) mean[k] /= nf;
+  for (let g = 0; g < n; g++) if (kind[g] === 2) for (let k = 0; k < 3; k++) D[g * 3 + k] = mean[k];
+  const w = 1.8;
+  for (let it = 0; it < 200; it++) {
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const g = gy * gw + gx;
+        if (kind[g] !== 2) continue;
+        for (let k = 0; k < 3; k++) {
+          let s = 0;
+          let m = 0;
+          if (gx > 0 && kind[g - 1]) (s += D[(g - 1) * 3 + k]), m++;
+          if (gx < gw - 1 && kind[g + 1]) (s += D[(g + 1) * 3 + k]), m++;
+          if (gy > 0 && kind[g - gw]) (s += D[(g - gw) * 3 + k]), m++;
+          if (gy < gh - 1 && kind[g + gw]) (s += D[(g + gw) * 3 + k]), m++;
+          if (!m) continue;
+          const v = D[g * 3 + k];
+          D[g * 3 + k] = v + w * (s / m - v);
+        }
+      }
+    }
+  }
+  // 四周平坦（毯子、背景布）時，連合成內容本身的大片明暗也換成從邊緣平滑內插的顏色（只留細紋理），
+  // 才不會留下一塊比較暗 / 比較亮的斑；四周有明顯圖樣（玩具、邊線）時保留合成的明暗，只修邊緣的差
+  let ls = 0;
+  let ls2 = 0;
+  for (let g = 0; g < n; g++) {
+    if (kind[g] !== 1) continue;
+    const L = (0.3 * so[g * 3] + 0.59 * so[g * 3 + 1] + 0.11 * so[g * 3 + 2]) / co[g];
+    ls += L;
+    ls2 += L * L;
+  }
+  const sd = Math.sqrt(Math.max(0, ls2 / nf - (ls / nf) ** 2));
+  const flat = 1 - Math.min(1, Math.max(0, (sd - 6) / 10));
+  if (flat > 0) {
+    const M = new Float64Array(n * 3);
+    const mo = [0, 0, 0];
+    for (let g = 0; g < n; g++) if (kind[g] === 1) for (let k = 0; k < 3; k++) (M[g * 3 + k] = so[g * 3 + k] / co[g]), (mo[k] += M[g * 3 + k]);
+    for (let g = 0; g < n; g++) if (kind[g] === 2) for (let k = 0; k < 3; k++) M[g * 3 + k] = mo[k] / nf;
+    for (let it = 0; it < 200; it++) {
+      for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+          const g = gy * gw + gx;
+          if (kind[g] !== 2) continue;
+          for (let k = 0; k < 3; k++) {
+            let s = 0;
+            let m = 0;
+            if (gx > 0 && kind[g - 1]) (s += M[(g - 1) * 3 + k]), m++;
+            if (gx < gw - 1 && kind[g + 1]) (s += M[(g + 1) * 3 + k]), m++;
+            if (gy > 0 && kind[g - gw]) (s += M[(g - gw) * 3 + k]), m++;
+            if (gy < gh - 1 && kind[g + gw]) (s += M[(g + gw) * 3 + k]), m++;
+            if (!m) continue;
+            const v = M[g * 3 + k];
+            M[g * 3 + k] = v + w * (s / m - v);
+          }
+        }
+      }
+    }
+    for (let g = 0; g < n; g++) {
+      if (kind[g] !== 2) continue;
+      for (let k = 0; k < 3; k++) D[g * 3 + k] += (M[g * 3 + k] - sh[g * 3 + k] / ch[g] - D[g * 3 + k]) * flat;
+    }
+  }
+  // 洞外的格子：取相鄰已知格子的平均往外延伸（雙線性內插在邊緣才不會被 0 拉走）
+  const known = new Uint8Array(n);
+  for (let g = 0; g < n; g++) known[g] = kind[g] ? 1 : 0;
+  for (let pass = 0; pass < 3; pass++) {
+    const add: number[] = [];
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const g = gy * gw + gx;
+        if (known[g]) continue;
+        const s = [0, 0, 0];
+        let m = 0;
+        for (const [dx, dy] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ]) {
+          const x = gx + dx;
+          const y = gy + dy;
+          if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
+          const q = y * gw + x;
+          if (known[q] !== 1) continue;
+          for (let k = 0; k < 3; k++) s[k] += D[q * 3 + k];
+          m++;
+        }
+        if (!m) continue;
+        for (let k = 0; k < 3; k++) D[g * 3 + k] = s[k] / m;
+        add.push(g);
+      }
+    }
+    for (const g of add) known[g] = 1;
   }
   const out = [0, 0, 0];
   return (x: number, y: number) => {

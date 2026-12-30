@@ -727,3 +727,4 @@ body.inner-dragging, body.inner-dragging * { cursor: grabbing !important; }
 
 /* 大圖裡：改了星號 / 標籤後不再符合篩選的照片 */
 .stick-note { padding: 1px 8px; border-radius: 999px; background: #e67700; color: #fff; font-size: 12px; }
+.loupe-set { padding: 1px 8px; border-radius: 999px; background: #3d8bfd; color: #fff; font-size: 12px; }

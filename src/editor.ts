@@ -956,7 +956,7 @@ export class Editor {
         <div class="muted small ed-crop-tip">ⓘ ⌘ + 在相片上拖曳可選取自訂來源</div>
         <div class="ed-crop-row"><label class="check small"><input type="checkbox" id="ed-viz" /> 顯現汙點</label><input type="range" id="ed-viz-amt" min="1" max="100" value="40" /></div>
         <label class="check small"><input type="checkbox" id="ed-ov-show" checked /> 顯示覆蓋</label>
-        <div class="muted small ed-crop-tip">B 開始修補 · 點一下或塗抹要去掉的地方 · Delete 刪除選取 · ⌘Z 復原 · [ 變小 ] 變大</div>
+        <div class="muted small ed-crop-tip">B 開始修補 · 點一下或塗抹要去掉的地方（補過的地方可以再補）· 點中央圖示選取 · Delete 刪除選取 · ⌘Z 復原 · [ 變小 ] 變大</div>
       </div>`;
     const lrow = (k: string, label: string, min: number, max: number) => `<div class="ed-row">
           <label data-lbrush-reset="${k}" title="雙擊恢復預設">${label}</label>
@@ -2602,12 +2602,29 @@ export class Editor {
     return { pts: s.p.map(([x, y]) => [x * W + ox, y * H + oy] as [number, number]), r: s.r * Math.max(W, H) };
   }
 
+  /** 原圖座標 (x, y) 是否點在第 i 筆修補的標記上（標記沒顯示時不算） */
+  private pinHit(i: number, x: number, y: number): boolean {
+    const s = this.p.spots?.[i];
+    if (!s) return false;
+    if (i !== this.selSpot && !this.q<HTMLInputElement>("#ed-ov-show").checked) return false;
+    const q = this.spotPx(s, false);
+    const xs = q.pts.map((p) => p[0]);
+    const ys = q.pts.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    // 標記約 18 px，多給一點容易點到；修補很小時也不超過它的範圍
+    const reach = Math.min(12 / this.view().s, Math.max(q.r, 6 / this.view().s));
+    return Math.hypot(x - cx, y - cy) <= reach;
+  }
+
   private patchDown(e: PointerEvent) {
     if (this.ptool === null || e.button !== 0) return;
     e.preventDefault();
     const [x, y] = this.screenToImg(e.clientX, e.clientY);
     const spots = this.p.spots ?? [];
     const hitSpot = (i: number, src: boolean) => {
+      // 目的地只認中央的標記（仿 Camera Raw）：修補範圍內的其他地方可以再塗一筆，疊上去重複修補
+      if (!src) return this.pinHit(i, x, y);
       const q = this.spotPx(spots[i], src);
       return distToStroke(q.pts, x, y) <= Math.max(q.r, 6 / this.view().s);
     };
@@ -2890,8 +2907,7 @@ export class Editor {
       const [hx, hy] = this.screenToImg(this.phover.x, this.phover.y);
       const spots = this.p.spots ?? [];
       for (let i = spots.length - 1; i >= 0; i--) {
-        const q = this.spotPx(spots[i], false);
-        if (distToStroke(q.pts, hx, hy) <= q.r) {
+        if (this.pinHit(i, hx, hy)) {
           hover = i;
           break;
         }

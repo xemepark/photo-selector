@@ -244,7 +244,13 @@ fn apply_spot(img: &mut RgbImage, s: &Spot) {
             None => mirror_fill(img, &alpha, (bx0, by0, bwu, bhu), &mut src, &dst),
         }
     }
-    let corr = if s.m != 2 && !synth { Some(Correction::new(&dst, &src, &alpha, bwu, bhu)) } else { None };
+    let corr = if synth {
+        Correction::synth(&dst, &src, &alpha, bwu, bhu, ro)
+    } else if s.m != 2 {
+        Some(Correction::new(&dst, &src, &alpha, bwu, bhu))
+    } else {
+        None
+    };
     for y in 0..bhu {
         for x in 0..bwu {
             let j = y * bwu + x;
@@ -426,6 +432,207 @@ impl Correction {
             }
         }
         Correction { d, gw, gh, cell }
+    }
+
+    /// 移除的色差修正（與 heal.ts synthCorrection 相同）：橫跨洞邊緣的格子固定為「洞外原圖平均 − 洞內合成平均」，
+    /// 洞內解 Laplace；四周平坦時連合成內容的大片明暗也換成從邊緣平滑內插的顏色
+    fn synth(dst: &[f32], src: &[f32], alpha: &[f32], bw: usize, bh: usize, ro: f32) -> Option<Self> {
+        let cell = (round_js(ro / 5.0).max(2)) as usize;
+        let gw = bw.div_ceil(cell);
+        let gh = bh.div_ceil(cell);
+        let n = gw * gh;
+        let mut so = vec![0f64; n * 3];
+        let mut sh = vec![0f64; n * 3];
+        let mut co = vec![0f64; n];
+        let mut ch = vec![0f64; n];
+        for y in 0..bh {
+            for x in 0..bw {
+                let g = (y / cell) * gw + x / cell;
+                let j = y * bw + x;
+                if alpha[j] > 0.0 {
+                    for k in 0..3 {
+                        sh[g * 3 + k] += src[j * 3 + k] as f64;
+                    }
+                    ch[g] += 1.0;
+                } else {
+                    for k in 0..3 {
+                        so[g * 3 + k] += dst[j * 3 + k] as f64;
+                    }
+                    co[g] += 1.0;
+                }
+            }
+        }
+        // 0 = 洞外（不參與）、1 = 邊緣（固定）、2 = 洞內（要解）
+        let mut kind = vec![0u8; n];
+        let mut d = vec![0f64; n * 3];
+        let min_n = ((cell * cell) as f64 * 0.15).max(2.0);
+        let mut mean = [0f64; 3];
+        let mut nf = 0f64;
+        for g in 0..n {
+            if ch[g] <= 0.0 {
+                continue;
+            }
+            if co[g] >= min_n && ch[g] >= min_n {
+                kind[g] = 1;
+                for k in 0..3 {
+                    d[g * 3 + k] = so[g * 3 + k] / co[g] - sh[g * 3 + k] / ch[g];
+                    mean[k] += d[g * 3 + k];
+                }
+                nf += 1.0;
+            } else {
+                kind[g] = 2;
+            }
+        }
+        if nf == 0.0 {
+            return None;
+        }
+        // 差特別大的邊緣格子（旁邊是別的東西，不是色差）不拿來當依據
+        let lum = |d: &[f64], g: usize| 0.3 * d[g * 3] + 0.59 * d[g * 3 + 1] + 0.11 * d[g * 3 + 2];
+        let mut ds: Vec<f64> = (0..n).filter(|g| kind[*g] == 1).map(|g| lum(&d, g)).collect();
+        ds.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let med = ds[ds.len() >> 1];
+        let mut dev: Vec<f64> = ds.iter().map(|v| (v - med).abs()).collect();
+        dev.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let tol = (3.0 * dev[dev.len() >> 1]).max(10.0);
+        for g in 0..n {
+            if kind[g] != 1 || (lum(&d, g) - med).abs() <= tol {
+                continue;
+            }
+            kind[g] = 2;
+            for k in 0..3 {
+                mean[k] -= d[g * 3 + k];
+            }
+            nf -= 1.0;
+        }
+        if nf == 0.0 {
+            return None;
+        }
+        for m in mean.iter_mut() {
+            *m /= nf;
+        }
+        for g in 0..n {
+            if kind[g] == 2 {
+                d[g * 3..g * 3 + 3].copy_from_slice(&mean);
+            }
+        }
+        let laplace = |v: &mut [f64], kind: &[u8]| {
+            let w = 1.8;
+            for _ in 0..200 {
+                for gy in 0..gh {
+                    for gx in 0..gw {
+                        let g = gy * gw + gx;
+                        if kind[g] != 2 {
+                            continue;
+                        }
+                        for k in 0..3 {
+                            let (mut s, mut m) = (0f64, 0f64);
+                            if gx > 0 && kind[g - 1] != 0 {
+                                s += v[(g - 1) * 3 + k];
+                                m += 1.0;
+                            }
+                            if gx < gw - 1 && kind[g + 1] != 0 {
+                                s += v[(g + 1) * 3 + k];
+                                m += 1.0;
+                            }
+                            if gy > 0 && kind[g - gw] != 0 {
+                                s += v[(g - gw) * 3 + k];
+                                m += 1.0;
+                            }
+                            if gy < gh - 1 && kind[g + gw] != 0 {
+                                s += v[(g + gw) * 3 + k];
+                                m += 1.0;
+                            }
+                            if m == 0.0 {
+                                continue;
+                            }
+                            let x = v[g * 3 + k];
+                            v[g * 3 + k] = x + w * (s / m - x);
+                        }
+                    }
+                }
+            }
+        };
+        laplace(&mut d, &kind);
+        // 四周平坦（邊緣亮度的標準差小）：合成內容的大片明暗換成從邊緣平滑內插的顏色
+        let (mut ls, mut ls2) = (0f64, 0f64);
+        for g in 0..n {
+            if kind[g] != 1 {
+                continue;
+            }
+            let l = (0.3 * so[g * 3] + 0.59 * so[g * 3 + 1] + 0.11 * so[g * 3 + 2]) / co[g];
+            ls += l;
+            ls2 += l * l;
+        }
+        let sd = (ls2 / nf - (ls / nf).powi(2)).max(0.0).sqrt();
+        let flat = 1.0 - ((sd - 6.0) / 10.0).clamp(0.0, 1.0);
+        if flat > 0.0 {
+            let mut mm = vec![0f64; n * 3];
+            let mut mo = [0f64; 3];
+            for g in 0..n {
+                if kind[g] == 1 {
+                    for k in 0..3 {
+                        mm[g * 3 + k] = so[g * 3 + k] / co[g];
+                        mo[k] += mm[g * 3 + k];
+                    }
+                }
+            }
+            for g in 0..n {
+                if kind[g] == 2 {
+                    for k in 0..3 {
+                        mm[g * 3 + k] = mo[k] / nf;
+                    }
+                }
+            }
+            laplace(&mut mm, &kind);
+            for g in 0..n {
+                if kind[g] != 2 {
+                    continue;
+                }
+                for k in 0..3 {
+                    d[g * 3 + k] += (mm[g * 3 + k] - sh[g * 3 + k] / ch[g] - d[g * 3 + k]) * flat;
+                }
+            }
+        }
+        // 洞外的格子：取相鄰已知格子的平均往外延伸
+        let mut known: Vec<u8> = kind.iter().map(|k| u8::from(*k != 0)).collect();
+        for _ in 0..3 {
+            let mut add = vec![];
+            for gy in 0..gh {
+                for gx in 0..gw {
+                    let g = gy * gw + gx;
+                    if known[g] != 0 {
+                        continue;
+                    }
+                    let mut s = [0f64; 3];
+                    let mut m = 0f64;
+                    for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                        let (x, y) = (gx as i64 + dx, gy as i64 + dy);
+                        if x < 0 || y < 0 || x >= gw as i64 || y >= gh as i64 {
+                            continue;
+                        }
+                        let q = y as usize * gw + x as usize;
+                        if known[q] != 1 {
+                            continue;
+                        }
+                        for k in 0..3 {
+                            s[k] += d[q * 3 + k];
+                        }
+                        m += 1.0;
+                    }
+                    if m == 0.0 {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        d[g * 3 + k] = s[k] / m;
+                    }
+                    add.push(g);
+                }
+            }
+            for g in add {
+                known[g] = 1;
+            }
+        }
+        Some(Correction { d, gw, gh, cell })
     }
 
     fn at(&self, x: usize, y: usize) -> [f32; 3] {

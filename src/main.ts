@@ -1693,6 +1693,23 @@ function innerDrag(ids: number[]): Promise<boolean> {
   });
 }
 
+/** 大圖裡換下一張 / 上一張：有圈選時只在圈選的照片之間換，而且不取消圈選 */
+function loupeStep(delta: number) {
+  if (!loupeSet) return moveFocus(delta);
+  const set = loupeSet.filter((id) => S.viewIndex.has(id));
+  if (!set.length) return;
+  const cur = S.focus === null ? -1 : set.indexOf(S.focus);
+  const id = set[Math.max(0, Math.min(set.length - 1, cur + delta))];
+  if (id === S.focus) return;
+  S.focus = id;
+  const idx = S.viewIndex.get(id);
+  if (idx !== undefined) grid.scrollToIndex(idx);
+  grid.render();
+  grid.refresh();
+  renderStatus();
+  showLoupe();
+}
+
 function moveFocus(delta: number, extend = false) {
   if (!S.view.length) return;
   const cur = S.focus !== null ? (S.viewIndex.get(S.focus) ?? 0) : -1;
@@ -1767,8 +1784,24 @@ async function deleteTargets() {
       pushUndo({ session: S.session, field: "delete", ids: gone, pairs: r.trashed });
     }
     // 停在同一個資料夾，焦點移到原本位置的下一張（recomputeView 會處理）
+    // 只看圈選時：刪掉的從圈選裡拿掉，焦點留在圈選裡的下一張；刪光了就離開大圖
+    let setNext: number | null = null;
+    if (S.loupe && loupeSet) {
+      const at = S.focus === null ? 0 : Math.max(0, loupeSet.indexOf(S.focus));
+      const rest = loupeSet.filter((id) => !S.removed.has(id));
+      const after = loupeSet.slice(at).find((id) => !S.removed.has(id));
+      setNext = after ?? rest[rest.length - 1] ?? null;
+      loupeSet = rest;
+      if (!rest.length) closeLoupe();
+    }
     if (S.loupe && !live().length) closeLoupe();
     update({ resetGrid: true }); // 重新排版（保留捲動位置）
+    if (S.loupe && loupeSet && setNext !== null && S.viewIndex.has(setNext)) {
+      S.focus = setNext;
+      S.selected = new Set(loupeSet.filter((id) => S.viewIndex.has(id)));
+      grid.refresh();
+      renderStatus();
+    }
     if (S.loupe) showLoupe();
     if (r.failed.length) {
       console.warn(r.failed);
@@ -2027,15 +2060,21 @@ function renderFaces() {
 loupeImg.addEventListener("load", renderFaces);
 window.addEventListener("resize", () => S.loupe && renderFaces());
 
+/** 圈選多張再按空白鍵：大圖只在圈選的這幾張之間切換（依目前排序）；null = 全部 */
+let loupeSet: number[] | null = null;
+
 function openLoupe() {
   if (S.focus === null) return;
+  loupeSet = S.selected.size > 1 && S.selected.has(S.focus) ? S.view.filter((it) => S.selected.has(it.id)).map((it) => it.id) : null;
   S.loupe = true;
   loupe.classList.remove("hidden");
   showLoupe();
+  if (loupeSet) toast(`只看圈選的 ${loupeSet.length} 張・← → 切換`, 1800);
 }
 
 function closeLoupe() {
   S.loupe = false;
+  loupeSet = null;
   resetZoom();
   loupe.classList.add("hidden");
   chain = null;
@@ -2208,9 +2247,12 @@ function renderLoupeInfo() {
   const it = S.items[S.focus];
   const m = S.meta.get(it.id);
   const lc = labelColor(m?.label);
-  const i = (S.viewIndex.get(it.id) ?? 0) + 1;
+  const set = loupeSet?.filter((id) => S.viewIndex.has(id));
+  const pos = set?.length
+    ? `<span class="loupe-set" title="只看圈選的 ${set.length} 張（← → 切換），Esc 回到全部">圈選 ${set.indexOf(it.id) + 1} / ${set.length}</span>`
+    : `<span>${(S.viewIndex.get(it.id) ?? 0) + 1} / ${S.view.length}</span>`;
   $("loupe-info").innerHTML =
-    `<span>${i} / ${S.view.length}</span><b>${escapeHtml(it.name)}</b>` +
+    pos + `<b>${escapeHtml(it.name)}</b>` +
     `<span class="stars${(m?.rating ?? 0) < 0 ? " rej" : ""}">${stars(m?.rating ?? 0)}</span>` +
     (lc ? `<span class="dot" style="background:${lc}"></span>` : "") +
     cull.badges(it.id) +
@@ -2920,8 +2962,8 @@ document.addEventListener("keydown", (ev) => {
 
   if (S.loupe) {
     if (k === "Escape" || k === " " || k === "Enter") closeLoupe();
-    else if (k === "ArrowRight" || k === "ArrowDown") moveFocus(1);
-    else if (k === "ArrowLeft" || k === "ArrowUp") moveFocus(-1);
+    else if (k === "ArrowRight" || k === "ArrowDown") loupeStep(1);
+    else if (k === "ArrowLeft" || k === "ArrowUp") loupeStep(-1);
     else if (k.toLowerCase() === "z") toggleZoom();
     else if ((k === "+" || k === "=") && !mod) zoomStep(1);
     else if ((k === "-" || k === "_") && !mod) zoomStep(-1);
